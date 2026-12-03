@@ -48,6 +48,7 @@ BarWidget {
   property string omarchyIdleToggleError: ""
   readonly property bool opened: popupOpen
   readonly property bool isIdle: idleCycleActive && idleElapsedSeconds >= barDimSeconds
+  readonly property bool stayAwakeActive: stayAwake && omarchyIdleEnabled
   readonly property bool indicatorDimmed: root.isIdle || root.testDimActive
   readonly property color themeForeground: root.bar ? root.bar.barForeground : Commons.Color.bar.text
   readonly property color themeActiveColor: root.bar ? root.bar.urgent : Commons.Color.urgent
@@ -320,7 +321,13 @@ BarWidget {
     onTriggered: if (!dimItServiceStatusProcess.running) dimItServiceStatusProcess.running = true
   }
   onStayAwakeChanged: {
-    if (stayAwake) {
+    if (stayAwakeActive) {
+      idleCycleActive = false
+      idleElapsedSeconds = 0
+    }
+  }
+  onOmarchyIdleEnabledChanged: {
+    if (stayAwakeActive) {
       idleCycleActive = false
       idleElapsedSeconds = 0
     }
@@ -338,13 +345,14 @@ BarWidget {
     active: root.indicatorDimmed
     useActiveColor: false
     foreground: root.enabled ? root.themeForeground : Commons.Color.muted
-    tooltipText: root.omarchyIdleEnabled ? strings.t("tooltip.omarchy_idle")
+    tooltipText: (root.omarchyIdleEnabled ? strings.t("tooltip.omarchy_idle")
       : !root.omarchyIdleStatusLoaded ? strings.t("tooltip.checking_idle")
       : !root.enabled ? strings.t("tooltip.disabled")
-      : root.stayAwake ? strings.t("tooltip.stay_awake")
+      : root.stayAwakeActive ? strings.t("tooltip.stay_awake")
       : root.testDimActive ? strings.t("tooltip.test_dim")
       : root.isIdle ? strings.t("tooltip.idle")
-      : strings.t("tooltip.after").arg(root.formatSeconds(root.barDimSeconds))
+      : strings.t("tooltip.after").arg(root.formatSeconds(root.barDimSeconds)))
+      + " · Right-click to disable Dim-It (stay awake)"
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) {
         if (!root.omarchyIdleStatusLoaded || root.omarchyIdleEnabled) return
@@ -400,7 +408,7 @@ BarWidget {
     bar: root.bar
     owner: root
     open: root.popupOpen
-    triggerMode: "hover"
+    triggerMode: "click"
     onOpenChanged: {
       if (root.popupOpen !== open) root.popupOpen = open
       if (!open && root.testDimActive) root.restore()
@@ -438,13 +446,21 @@ BarWidget {
           Text {
             textFormat: Text.PlainText
             text: !root.enabled ? strings.t("panel.paused")
-              : root.stayAwake ? strings.t("panel.stay_awake")
+              : root.stayAwakeActive ? strings.t("panel.stay_awake")
               : strings.t("panel.after_enabled")
                 .arg(root.formatSeconds(root.secondsUntilDim(root.displayDimSeconds)))
                 .arg(root.formatSeconds(root.secondsUntilDim(root.barDimSeconds)))
             color: Commons.Color.popups.text
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+          Text {
+            textFormat: Text.PlainText
+            text: "(hint) Disable to stay awake"
+            color: Commons.Color.muted
+            font.family: root.bar ? root.bar.fontFamily : Style.font.family
+            font.pixelSize: Style.font.bodySmall
             wrapMode: Text.WordWrap
           }
         }
@@ -659,9 +675,9 @@ BarWidget {
 
       Text {
         width: parent.width
-        visible: root.stayAwake || root.saveError
+        visible: root.stayAwakeActive || root.saveError
         textFormat: Text.PlainText
-        text: root.stayAwake
+        text: root.stayAwakeActive
           ? strings.t("panel.stay_awake")
           : strings.t("panel.save_error")
         color: Commons.Color.popups.text

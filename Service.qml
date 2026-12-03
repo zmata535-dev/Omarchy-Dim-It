@@ -31,6 +31,7 @@ Item {
   property int dimPercentage: 25
   property bool enabled: true
   property bool barColorDuringPlayback: false
+  property bool blinkClockEnabled: true
   property bool stayAwake: false
   property int savedBrightness: 0
   property bool isDimmed: false
@@ -40,7 +41,8 @@ Item {
   property bool omarchyIdleEnabled: false
   property bool omarchyIdleStatusLoaded: false
 
-  readonly property bool monitorShouldBeActive: enabled && !stayAwake && omarchyIdleStatusLoaded
+  readonly property bool stayAwakeActive: stayAwake && omarchyIdleEnabled
+  readonly property bool monitorShouldBeActive: enabled && !stayAwakeActive && omarchyIdleStatusLoaded
   readonly property int firstActionTimeoutSeconds: {
     var delays = [displayDimSeconds, barDimSeconds, monitorOffSeconds]
     if (!omarchyIdleEnabled) delays.push(screensaverSeconds, lockSeconds)
@@ -58,6 +60,8 @@ Item {
   }
   readonly property bool barPlaybackOverrideActive: root.barColorDuringPlayback && root.playbackActive && root.monitorShouldBeActive
   property bool barPlaybackMonitorWasIdle: false
+  readonly property bool barGrayActive: root.barPlaybackIdle
+    || (root.actionIdle && root.actionIdleElapsedSeconds >= root.barDimSeconds)
 
   function applyConfig(raw) {
     var parsed = null
@@ -84,6 +88,7 @@ Item {
     if (typeof parsed.enabled === "boolean") enabled = parsed.enabled
     if (typeof parsed.barColorDuringPlayback === "boolean") barColorDuringPlayback = parsed.barColorDuringPlayback
     else if (typeof parsed.playbackTimerEnabled === "boolean") barColorDuringPlayback = parsed.playbackTimerEnabled
+    if (typeof parsed.blinkClockEnabled === "boolean") blinkClockEnabled = parsed.blinkClockEnabled
 
     if (root.actionIdle) {
       if (root.isDimmed && !root.manualTest && root.actionIdleElapsedSeconds < root.displayDimSeconds) {
@@ -163,7 +168,7 @@ Item {
   }
 
   function handleDimIdle(isManual) {
-    if (!root.enabled || (root.stayAwake && !isManual) || root.isDimmed) return
+    if (!root.enabled || (root.stayAwakeActive && !isManual) || root.isDimmed) return
     root.manualTest = !!isManual
     readBrightness.running = true
   }
@@ -447,11 +452,26 @@ Item {
     if (!monitorShouldBeActive) root.restoreIdleEffects()
   }
 
+  function notifyColumnControlDimState() {
+    Quickshell.execDetached(["omarchy-shell", "zm.column-control.service", "setScreenDimmed", root.isDimmed ? "true" : "false"])
+  }
+
+  function notifyColumnControlBarGrayState() {
+    Quickshell.execDetached(["omarchy-shell", "zm.column-control.service", "setBarGrayActive", root.barGrayActive ? "true" : "false"])
+  }
+
+  onIsDimmedChanged: notifyColumnControlDimState()
+  onBarGrayActiveChanged: notifyColumnControlBarGrayState()
+  Component.onCompleted: {
+    notifyColumnControlDimState()
+    notifyColumnControlBarGrayState()
+  }
+
   IpcHandler {
     target: "dim-it.service"
     function reloadSettings(): void { root.configFile.reload() }
     function status(): string {
-      return JSON.stringify({ enabled: root.enabled, stayAwake: root.stayAwake,
+      return JSON.stringify({ enabled: root.enabled, stayAwake: root.stayAwakeActive,
         omarchyIdleEnabled: root.omarchyIdleEnabled,
         omarchyIdleStatusLoaded: root.omarchyIdleStatusLoaded,
         monitorShouldBeActive: root.monitorShouldBeActive,
@@ -463,7 +483,9 @@ Item {
         lockStartedThisCycle: root.lockStartedThisCycle,
         playbackActive: root.playbackActive,
         dimPercentage: root.dimPercentage,
-        isDimmed: root.isDimmed, isIdle: root.isIdle,
+        isDimmed: root.isDimmed, testDimActive: root.manualTest, isIdle: root.isIdle,
+        barGrayActive: root.barGrayActive,
+        blinkClockEnabled: root.blinkClockEnabled,
         barTimerIdle: root.barPlaybackIdle || (root.actionIdle && root.actionIdleElapsedSeconds >= root.barDimSeconds),
         barIdleElapsedSeconds: Math.max(
           root.barPlaybackIdle ? root.barPlaybackElapsedSeconds : 0,
