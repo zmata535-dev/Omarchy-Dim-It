@@ -51,6 +51,7 @@ Item {
   property bool blinkClockEnabled: true
   // The active idle-action timer owns this phase and pushes it to the clock.
   property int clockBlinkPhase: 0
+  property double clockStatusRevision: 0
   property double barWidgetStatusRevision: 0
   property bool stayAwake: false
   property int savedBrightness: 0
@@ -633,12 +634,14 @@ Item {
   }
 
   function notifyClockStatus() {
+    root.clockStatusRevision = Math.max(Date.now(), root.clockStatusRevision + 1)
     Quickshell.execDetached(["omarchy-shell", "-q", "omarchy.clock", "setDimItStatus", JSON.stringify({
       barTimerIdle: root.barGrayActive,
       testDimActive: root.manualTest && !root.popupCardOpen,
       isDimmed: root.isDimmed,
       blinkClockEnabled: root.blinkClockEnabled,
-      blinkPhase: root.clockBlinkPhase
+      blinkPhase: root.clockBlinkPhase,
+      statusRevision: root.clockStatusRevision
     })])
   }
 
@@ -724,6 +727,7 @@ Item {
     notifyBarGrayState()
     notifyBarWidgetStatus()
     notifyClockStatus()
+    if (!barGrayActive && !manualTest) scheduleFinalBarForegroundRestore()
   }
 
   Process {
@@ -864,6 +868,7 @@ Item {
         playbackIdleMonitorRearming: playbackIdleMonitorRearmTimer.running,
         blinkClockEnabled: root.blinkClockEnabled,
         blinkPhase: root.clockBlinkPhase,
+        clockStatusRevision: root.clockStatusRevision,
         statusRevision: root.barWidgetStatusRevision,
         barTimerIdle: root.barGrayActive,
         barIdleElapsedSeconds: Math.max(
