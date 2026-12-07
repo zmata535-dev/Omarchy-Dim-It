@@ -590,6 +590,10 @@ Item {
     })])
   }
 
+  function notifyBarWidgetWake() {
+    Quickshell.execDetached(["omarchy-shell", "-q", "dim-it", "restoreBarForegroundOnWake"])
+  }
+
   onIsDimmedChanged: {
     notifyScreenDimState()
     notifyClockStatus()
@@ -602,7 +606,8 @@ Item {
     // Start the clock blink and foreground override from the same edge before
     // best-effort notifications to optional modules are queued.
     notifyClockStatus()
-    notifyBarWidgetStatus()
+    if (barGrayActive) notifyBarWidgetStatus()
+    else notifyBarWidgetWake()
     notifyBarGrayState()
   }
   onManualTestChanged: {

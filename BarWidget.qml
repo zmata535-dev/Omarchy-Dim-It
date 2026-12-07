@@ -117,6 +117,12 @@ BarWidget {
     }
     foregroundSync.running = true
   }
+  function restoreBarForegroundOnWake() {
+    idleCycleActive = false
+    idleElapsedSeconds = 0
+    testDimActive = false
+    syncBarForeground()
+  }
   onIndicatorDimmedChanged: syncBarForeground()
   onBarDimSecondsChanged: syncBarForeground()
   onForegroundModeChanged: if (indicatorDimmed) syncBarForeground()
@@ -400,6 +406,7 @@ BarWidget {
   IpcHandler {
     target: root.moduleName
     function setServiceStatus(status: string): void { root.applyDimItServiceStatus(status) }
+    function restoreBarForegroundOnWake(): void { root.restoreBarForegroundOnWake() }
     function open(): void { root.broadcast("open") }
     function close(): void { root.broadcast("close") }
     function toggle(): void { root.broadcast("toggle") }
