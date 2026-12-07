@@ -1,6 +1,6 @@
 # Dim It
 
-Dim It is a standalone Omarchy shell plugin. It is **not a fork of a stock Omarchy plugin**. It integrates with Omarchy's shell, bar, theme, lock, and idle behavior. The upstream reference is [Omarchy](https://github.com/omacom/omarchy), especially its [shell bar](https://github.com/omacom/omarchy/tree/master/shell/plugins/bar), [native idle service](https://github.com/omacom/omarchy/tree/master/shell/plugins/services/idle), and [clock plugin](https://github.com/omacom/omarchy/tree/master/shell/plugins/clock). These links document the integration points; Dim It does not copy or modify those stock files.
+Dim It is a standalone Omarchy shell plugin. It is **not a fork of a stock Omarchy plugin**. It integrates with Omarchy's shell, bar, theme, lock, and idle behavior. The upstream reference is [Omarchy](https://github.com/omacom/omarchy), especially its [shell bar](https://github.com/omacom/omarchy/tree/master/shell/plugins/bar) and [native idle service](https://github.com/omacom/omarchy/tree/master/shell/plugins/services/idle). The optional [zm.clock widget](https://github.com/zmata535-dev/Overriders/tree/main/zm.clock) provides Dim-It's clock blink integration. Dim It does not copy or modify Omarchy's stock files.
 
 ## Install
 
@@ -36,7 +36,7 @@ The helper is `bar-foreground.py`; it edits only the two `[bar]` foreground valu
 
 ### Clock blink
 
-The optional clock blink is implemented by the `zm.clock` widget, not by Dim It's service. For it to be visible, `zm.clock` must be on the bar and its widget implementation must include the Dim-It status integration. While the bar-color timer or the manual test is active, the clock alternates every second: **white and black** if the display is not dimmed, or **gray (`#808080`) and black** if the display is dimmed. Turning off clock blinking returns the clock to the bar's normal foreground. When Dim-It is inactive, the clock follows the theme/bar foreground.
+The optional clock blink is implemented by the [`zm.clock` widget](https://github.com/zmata535-dev/Overriders/tree/main/zm.clock), not by Dim It's service. For it to be visible, `zm.clock` must be on the bar and its widget implementation must include the Dim-It status integration. While the bar-color timer or the manual test is active, the clock alternates every second: **white and black** if the display is not dimmed, or **gray (`#808080`) and black** if the display is dimmed. Turning off clock blinking returns the clock to the bar's normal foreground. When Dim-It is inactive, the clock follows the theme/bar foreground.
 
 ### Omarchy Idle override
 
