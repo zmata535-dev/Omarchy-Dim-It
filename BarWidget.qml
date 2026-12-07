@@ -75,6 +75,7 @@ BarWidget {
       ? status.idleElapsedSeconds : status.barIdleElapsedSeconds
     idleElapsedSeconds = idleCycleActive && typeof elapsed === "number"
       ? Math.max(0, Math.min(18000, Math.floor(elapsed))) : 0
+    if (typeof status.testDimActive === "boolean") testDimActive = status.testDimActive
     if (typeof status.omarchyIdleEnabled === "boolean") {
       omarchyIdleEnabled = status.omarchyIdleEnabled
       omarchyIdleStatusLoaded = status.omarchyIdleStatusLoaded === true
@@ -98,7 +99,10 @@ BarWidget {
     Quickshell.execDetached(["omarchy-shell", "dim-it.service", "triggerActive"])
   }
   onAnyPopupCardOpenChanged: syncPopupCardState()
-  Component.onCompleted: syncPopupCardState()
+  Component.onCompleted: {
+    syncPopupCardState()
+    dimItServiceStatusProcess.running = true
+  }
   function syncBarForeground() {
     if (!root.settingsLoaded) return
     if (foregroundSync.running) {
@@ -313,7 +317,7 @@ BarWidget {
   }
   Process {
     id: dimItServiceStatusProcess
-    command: ["omarchy-shell", "-q", "dim-it.service", "status"]
+    command: ["omarchy-shell", "dim-it.service", "status"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.applyDimItServiceStatus(String(text || ""))
@@ -328,9 +332,9 @@ BarWidget {
   }
   Timer {
     interval: 1000
-    running: true
+    running: root.idleCycleActive
     repeat: true
-    onTriggered: if (!dimItServiceStatusProcess.running) dimItServiceStatusProcess.running = true
+    onTriggered: root.idleElapsedSeconds = Math.min(18000, root.idleElapsedSeconds + 1)
   }
   onStayAwakeChanged: {
     if (stayAwakeActive) {
@@ -394,6 +398,7 @@ BarWidget {
 
   IpcHandler {
     target: root.moduleName
+    function setServiceStatus(status: string): void { root.applyDimItServiceStatus(status) }
     function open(): void { root.broadcast("open") }
     function close(): void { root.broadcast("close") }
     function toggle(): void { root.broadcast("toggle") }

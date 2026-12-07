@@ -552,12 +552,22 @@ Item {
     if (!monitorShouldBeActive) root.restoreIdleEffects()
   }
 
-  function notifyColumnControlDimState() {
-    Quickshell.execDetached(["omarchy-shell", "-q", "hotcorners.service", "setScreenDimmed", root.isDimmed ? "true" : "false"])
+  function notifyScreenDimState() {
+    var targets = ["columncontrol", "omarchy-qmenu", "hotcorners.service", "cmenu"]
+    for (var i = 0; i < targets.length; i++) {
+      Quickshell.execDetached([
+        "omarchy-shell", "-q", targets[i], "setScreenDimmed", root.isDimmed ? "true" : "false"
+      ])
+    }
   }
 
-  function notifyColumnControlBarGrayState() {
-    Quickshell.execDetached(["omarchy-shell", "-q", "hotcorners.service", "setBarGrayActive", root.barGrayActive ? "true" : "false"])
+  function notifyBarGrayState() {
+    var targets = ["omarchy-col-switcher", "columncontrol", "omarchy-qmenu", "hotcorners.service", "cmenu"]
+    for (var i = 0; i < targets.length; i++) {
+      Quickshell.execDetached([
+        "omarchy-shell", "-q", targets[i], "setBarGrayActive", root.barGrayActive ? "true" : "false"
+      ])
+    }
   }
 
   function notifyClockStatus() {
@@ -569,19 +579,36 @@ Item {
     })])
   }
 
+  function notifyBarWidgetStatus() {
+    var elapsed = root.actionIdle ? root.actionIdleElapsedSeconds : root.barPlaybackElapsedSeconds
+    Quickshell.execDetached(["omarchy-shell", "-q", "dim-it", "setServiceStatus", JSON.stringify({
+      isIdle: root.actionIdle,
+      testDimActive: root.manualTest,
+      barTimerIdle: root.barGrayActive,
+      idleElapsedSeconds: root.actionIdleElapsedSeconds,
+      barIdleElapsedSeconds: elapsed
+    })])
+  }
+
   onIsDimmedChanged: {
-    notifyColumnControlDimState()
+    notifyScreenDimState()
     notifyClockStatus()
   }
+  onActionIdleChanged: notifyBarWidgetStatus()
   onBarGrayActiveChanged: {
-    notifyColumnControlBarGrayState()
+    notifyBarGrayState()
+    notifyBarWidgetStatus()
     notifyClockStatus()
   }
-  onManualTestChanged: notifyClockStatus()
+  onManualTestChanged: {
+    notifyBarWidgetStatus()
+    notifyClockStatus()
+  }
   onBlinkClockEnabledChanged: notifyClockStatus()
   Component.onCompleted: {
-    notifyColumnControlDimState()
-    notifyColumnControlBarGrayState()
+    notifyScreenDimState()
+    notifyBarGrayState()
+    notifyBarWidgetStatus()
     notifyClockStatus()
   }
 
