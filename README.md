@@ -5,7 +5,7 @@ Dim It is a standalone Omarchy shell plugin. It is **not a fork of a stock Omarc
 ## Install
 
 ```sh
-omarchy plugin add https://github.com/zmata535-dev/dim-it.git --enable
+omarchy plugin add https://github.com/zmata535-dev/Omarchy-Dim-It.git --enable
 ```
 
 The plugin's settings are saved in `~/.config/omarchy/dim-it.json`. Its temporary bar foreground override is applied through the user-owned `~/.config/omarchy/shell.toml`; no stock Omarchy files are changed.
