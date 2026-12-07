@@ -28,6 +28,7 @@ BarWidget {
   property bool nativeIdleConfigLoaded: false
   property int dimPercentage: 25
   property bool barColorDuringPlayback: false
+  property bool autoHideBar: true
   property bool blinkClockEnabled: true
   property string foregroundMode: "very-dark"
   property bool enabled: true
@@ -50,6 +51,7 @@ BarWidget {
   readonly property bool isIdle: idleCycleActive && idleElapsedSeconds >= barDimSeconds
   readonly property bool stayAwakeActive: stayAwake && omarchyIdleEnabled
   readonly property bool indicatorDimmed: root.isIdle || root.testDimActive
+  readonly property bool anyPopupCardOpen: !!(root.bar && root.bar.activePopout !== null)
   readonly property color themeForeground: root.bar ? root.bar.barForeground : Commons.Color.bar.text
   readonly property color themeActiveColor: root.bar ? root.bar.urgent : Commons.Color.urgent
   readonly property string foregroundScript: Quickshell.env("HOME") + "/.config/omarchy/plugins/dim-it/bar-foreground.py"
@@ -57,6 +59,12 @@ BarWidget {
   function open() { popupOpen = true }
   function close() { popupOpen = false }
   function toggle() { popupOpen = !popupOpen }
+  function syncPopupCardState() {
+    Quickshell.execDetached([
+      "omarchy-shell", "dim-it.service", "setPopupCardOpen",
+      root.anyPopupCardOpen ? "true" : "false"
+    ])
+  }
   function applyDimItServiceStatus(raw) {
     if (!raw || String(raw).length > 8192) return
     var status = null
@@ -89,6 +97,8 @@ BarWidget {
     testDimActive = false
     Quickshell.execDetached(["omarchy-shell", "dim-it.service", "triggerActive"])
   }
+  onAnyPopupCardOpenChanged: syncPopupCardState()
+  Component.onCompleted: syncPopupCardState()
   function syncBarForeground() {
     if (!root.settingsLoaded) return
     if (foregroundSync.running) {
@@ -155,6 +165,7 @@ BarWidget {
     if (typeof parsed.dimPercentage === "number" && parsed.dimPercentage >= 1 && parsed.dimPercentage <= 100) dimPercentage = Math.round(parsed.dimPercentage)
     if (typeof parsed.barColorDuringPlayback === "boolean") barColorDuringPlayback = parsed.barColorDuringPlayback
     else if (typeof parsed.playbackTimerEnabled === "boolean") barColorDuringPlayback = parsed.playbackTimerEnabled
+    if (typeof parsed.autoHideBar === "boolean") autoHideBar = parsed.autoHideBar
     if (typeof parsed.screensaverSeconds === "number" && parsed.screensaverSeconds >= 0) {
       dimItScreensaverSeconds = clampTimeout(parsed.screensaverSeconds, 1800)
     }
@@ -188,6 +199,7 @@ BarWidget {
       screensaverSeconds: dimItScreensaverSeconds, lockSeconds: dimItLockSeconds, monitorOffSeconds: monitorOffSeconds,
       dimPercentage: dimPercentage, foregroundMode: foregroundMode,
       barColorDuringPlayback: barColorDuringPlayback, blinkClockEnabled: blinkClockEnabled,
+      autoHideBar: autoHideBar,
       enabled: enabled }
     var output = JSON.stringify(data, null, 2) + "\n"
     if (configFile && typeof configFile.setText === "function") configFile.setText(output)
@@ -511,6 +523,41 @@ BarWidget {
           interactive: root.omarchyIdleStatusLoaded && !root.omarchyIdleTogglePending
           busy: root.omarchyIdleTogglePending
           onToggled: root.setOmarchyIdlePluginEnabled(!root.omarchyIdleEnabled)
+        }
+      }
+
+      PanelSeparator { width: parent.width; foreground: Commons.Color.popups.text }
+
+      RowLayout {
+        width: parent.width
+        spacing: Style.space(8)
+        Column {
+          Layout.fillWidth: true
+          Layout.alignment: Qt.AlignVCenter
+          spacing: Style.space(1)
+          Text {
+            textFormat: Text.PlainText
+            text: strings.t("panel.auto_hide_bar")
+            color: Commons.Color.popups.text
+            font.family: root.bar ? root.bar.fontFamily : Style.font.family
+            font.pixelSize: Style.font.caption
+            font.bold: true
+          }
+          Text {
+            textFormat: Text.PlainText
+            text: strings.t("panel.auto_hide_bar_hint")
+            color: Commons.Color.muted
+            font.family: root.bar ? root.bar.fontFamily : Style.font.family
+            font.pixelSize: Style.font.caption
+            wrapMode: Text.WordWrap
+          }
+        }
+        ToggleSwitch {
+          checked: root.autoHideBar
+          interactive: true
+          foreground: Commons.Color.popups.text
+          accent: Commons.Color.accent
+          onToggled: { root.autoHideBar = !root.autoHideBar; root.saveConfig() }
         }
       }
 

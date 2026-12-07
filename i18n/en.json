@@ -13,6 +13,8 @@
   "tooltip.after": "Dim It: %1",
   "panel.title": "Dim It",
   "panel.omarchy_idle": "OMARCHY IDLE",
+  "panel.auto_hide_bar": "AUTO-HIDE BAR",
+  "panel.auto_hide_bar_hint": "Hide the bar when the pointer leaves it",
   "panel.idle_enabled_hint": "Omarchy manages the screensaver and lock",
   "panel.idle_status_loading": "Checking Omarchy Idle…",
   "panel.idle_toggle_error": "Could not change Omarchy Idle.",

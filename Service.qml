@@ -4,6 +4,7 @@ import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Hyprland
 import Quickshell.Wayland
+import qs.Commons
 
 Item {
   id: root
@@ -12,6 +13,19 @@ Item {
   readonly property string home: Quickshell.env("HOME")
   readonly property string configPath: home + "/.config/omarchy/dim-it.json"
   readonly property string stayAwakePath: home + "/.local/state/omarchy/indicators/stay-awake"
+  readonly property string togglePath: home + "/.local/state/omarchy/toggles"
+
+  property bool barHidden: false
+  property bool autoHideBar: true
+  property bool popupCardOpen: false
+  property string barPosition: "top"
+  property double lastInsideBarAt: 0
+  readonly property int barRevealEdgeSize: 4
+  readonly property int barCornerClearance: 12
+  readonly property int barHideDelayMs: 900
+  readonly property int barPointerDepth:
+    (root.barPosition === "left" || root.barPosition === "right"
+      ? Style.bar.sizeVertical : Style.bar.sizeHorizontal) + 4
 
   property int displayDimSeconds: 60
   property int barDimSeconds: 60
@@ -40,6 +54,88 @@ Item {
   property bool lockStartedThisCycle: false
   property bool omarchyIdleEnabled: false
   property bool omarchyIdleStatusLoaded: false
+
+  function setBarHidden(hidden) {
+    if (hidden && root.popupCardOpen) {
+      root.lastInsideBarAt = Date.now()
+      return
+    }
+    if (root.barHidden === hidden) return
+    root.barHidden = hidden
+    if (!hidden) root.lastInsideBarAt = Date.now()
+    Quickshell.execDetached(["omarchy", "toggle", "bar", hidden ? "on" : "off"])
+  }
+
+  function setPopupCardOpen(open) {
+    root.popupCardOpen = open === true
+    if (root.popupCardOpen) {
+      root.lastInsideBarAt = Date.now()
+      if (root.barHidden) root.setBarHidden(false)
+    }
+  }
+
+  function readBarPosition(raw) {
+    try {
+      var config = JSON.parse(String(raw || ""))
+      var position = config && config.bar ? String(config.bar.position || "top") : "top"
+      root.barPosition = ["top", "bottom", "left", "right"].indexOf(position) >= 0 ? position : "top"
+    } catch (e) {
+      root.barPosition = "top"
+    }
+  }
+
+  function pointerIsInBar(raw) {
+    var match = String(raw || "").trim().match(/^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/)
+    if (!match) return null
+    var x = Number(match[1])
+    var y = Number(match[2])
+    if (!isFinite(x) || !isFinite(y)) return null
+
+    var monitorModel = Hyprland.monitors
+    var monitors = monitorModel ? monitorModel.values : []
+    var usableMonitors = 0
+    for (var i = 0; i < monitors.length; i++) {
+      var monitor = monitors[i]
+      if (!monitor) continue
+      var left = Number(monitor.x)
+      var top = Number(monitor.y)
+      var width = Number(monitor.width)
+      var height = Number(monitor.height)
+      if (![left, top, width, height].every(isFinite) || width <= 0 || height <= 0) continue
+      usableMonitors++
+      var right = left + width
+      var bottom = top + height
+      var within = false
+      if (root.barPosition === "top")
+        within = x >= left && x < right && y >= top && y < top + root.barPointerDepth
+      else if (root.barPosition === "bottom")
+        within = x >= left && x < right && y <= bottom && y > bottom - root.barPointerDepth
+      else if (root.barPosition === "left")
+        within = y >= top && y < bottom && x >= left && x < left + root.barPointerDepth
+      else
+        within = y >= top && y < bottom && x <= right && x > right - root.barPointerDepth
+      if (within) return true
+    }
+    return usableMonitors > 0 ? false : null
+  }
+
+  function handleBarCursor(raw) {
+    if (!root.autoHideBar || root.barHidden) return
+    var now = Date.now()
+    if (root.popupCardOpen) {
+      root.lastInsideBarAt = now
+      return
+    }
+    var pointerInBar = root.pointerIsInBar(raw)
+    if (pointerInBar === null) return
+    if (pointerInBar) {
+      root.lastInsideBarAt = now
+    } else if (root.lastInsideBarAt === 0) {
+      root.lastInsideBarAt = now
+    } else if (now - root.lastInsideBarAt >= root.barHideDelayMs) {
+      root.setBarHidden(true)
+    }
+  }
 
   readonly property bool stayAwakeActive: stayAwake && omarchyIdleEnabled
   readonly property bool monitorShouldBeActive: enabled && !stayAwakeActive && omarchyIdleStatusLoaded
@@ -88,6 +184,10 @@ Item {
     if (typeof parsed.enabled === "boolean") enabled = parsed.enabled
     if (typeof parsed.barColorDuringPlayback === "boolean") barColorDuringPlayback = parsed.barColorDuringPlayback
     else if (typeof parsed.playbackTimerEnabled === "boolean") barColorDuringPlayback = parsed.playbackTimerEnabled
+    if (typeof parsed.autoHideBar === "boolean") {
+      autoHideBar = parsed.autoHideBar
+      if (!autoHideBar && root.barHidden) root.setBarHidden(false)
+    }
     if (typeof parsed.blinkClockEnabled === "boolean") blinkClockEnabled = parsed.blinkClockEnabled
 
     if (root.actionIdle) {
@@ -453,11 +553,11 @@ Item {
   }
 
   function notifyColumnControlDimState() {
-    Quickshell.execDetached(["omarchy-shell", "zm.column-control.service", "setScreenDimmed", root.isDimmed ? "true" : "false"])
+    Quickshell.execDetached(["omarchy-shell", "columncontrol.service", "setScreenDimmed", root.isDimmed ? "true" : "false"])
   }
 
   function notifyColumnControlBarGrayState() {
-    Quickshell.execDetached(["omarchy-shell", "zm.column-control.service", "setBarGrayActive", root.barGrayActive ? "true" : "false"])
+    Quickshell.execDetached(["omarchy-shell", "columncontrol.service", "setBarGrayActive", root.barGrayActive ? "true" : "false"])
   }
 
   onIsDimmedChanged: notifyColumnControlDimState()
@@ -467,9 +567,117 @@ Item {
     notifyColumnControlBarGrayState()
   }
 
+  Process {
+    id: barHiddenProbe
+    command: ["bash", "-c", "if [[ -f \"$HOME/.local/state/omarchy/toggles/bar-off\" ]]; then echo hidden; else echo visible; fi"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var state = String(text || "").trim()
+        if (state === "hidden") {
+          root.barHidden = true
+          root.lastInsideBarAt = 0
+        } else if (state === "visible") {
+          root.barHidden = false
+          if (root.lastInsideBarAt === 0) root.lastInsideBarAt = Date.now()
+        }
+      }
+    }
+  }
+
+  FileView {
+    path: root.togglePath
+    watchChanges: true
+    printErrors: false
+    onFileChanged: barHiddenProbe.running = true
+  }
+
+  FileView {
+    path: root.home + "/.config/omarchy/shell.json"
+    watchChanges: true
+    printErrors: false
+    onLoaded: root.readBarPosition(text())
+    onFileChanged: reload()
+  }
+
+  Timer {
+    interval: 1500
+    running: true
+    onTriggered: barHiddenProbe.running = true
+  }
+
+  Timer {
+    id: barCursorTimer
+    interval: 120
+    repeat: true
+    running: root.autoHideBar && !root.barHidden
+    onTriggered: if (!barCursorProbe.running) barCursorProbe.running = true
+  }
+
+  Process {
+    id: barCursorProbe
+    command: ["hyprctl", "cursorpos"]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: root.handleBarCursor(text)
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) console.warn("Dim-It bar auto-hide: cursor query failed with exit code " + exitCode)
+    }
+  }
+
+  Variants {
+    model: Quickshell.screens
+
+    Scope {
+      id: barScreenScope
+      required property var modelData
+
+      PanelWindow {
+        screen: barScreenScope.modelData
+        visible: root.autoHideBar && root.barHidden
+        color: "transparent"
+        implicitWidth: root.barPosition === "left" || root.barPosition === "right"
+          ? root.barRevealEdgeSize : 0
+        implicitHeight: root.barPosition === "top" || root.barPosition === "bottom"
+          ? root.barRevealEdgeSize : 0
+        exclusionMode: ExclusionMode.Ignore
+        WlrLayershell.layer: WlrLayer.Overlay
+        WlrLayershell.aboveWindows: true
+        WlrLayershell.namespace: "dim-it-bar-auto-hide-edge"
+        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
+
+        anchors {
+          left: root.barPosition === "left" || root.barPosition === "top" || root.barPosition === "bottom"
+          right: root.barPosition === "right" || root.barPosition === "top" || root.barPosition === "bottom"
+          top: root.barPosition === "top" || root.barPosition === "left" || root.barPosition === "right"
+          bottom: root.barPosition === "bottom" || root.barPosition === "left" || root.barPosition === "right"
+        }
+        margins {
+          left: root.barPosition === "top" || root.barPosition === "bottom" ? root.barCornerClearance : 0
+          right: root.barPosition === "top" || root.barPosition === "bottom" ? root.barCornerClearance : 0
+          top: root.barPosition === "left" || root.barPosition === "right" ? root.barCornerClearance : 0
+          bottom: root.barPosition === "left" || root.barPosition === "right" ? root.barCornerClearance : 0
+        }
+
+        Item {
+          anchors.fill: parent
+
+          HoverHandler {
+            onHoveredChanged: if (hovered) root.setBarHidden(false)
+          }
+        }
+      }
+    }
+  }
+
   IpcHandler {
     target: "dim-it.service"
     function reloadSettings(): void { root.configFile.reload() }
+    function setPopupCardOpen(value: string): string {
+      root.setPopupCardOpen(value === "true")
+      return root.popupCardOpen ? "open" : "closed"
+    }
     function status(): string {
       return JSON.stringify({ enabled: root.enabled, stayAwake: root.stayAwakeActive,
         omarchyIdleEnabled: root.omarchyIdleEnabled,
