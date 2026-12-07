@@ -1,9 +1,10 @@
 {
   "schemaVersion": 1,
-  "id": "dim-it",
-  "name": "Dim It",
+  "id": "io.github.zmata535-dev.dim-it-omarchy",
+  "name": "Dim It Omarchy",
   "version": "1.0.0",
-  "author": "zm",
+  "author": "zmata535-dev",
+  "license": "MIT",
   "description": "Use Omarchy idle timing for display dim, bar color, monitor off, and lock actions.",
   "kinds": ["service", "bar-widget"],
   "keepLoaded": true,
@@ -12,7 +13,7 @@
     "barWidget": "BarWidget.qml"
   },
   "barWidget": {
-    "displayName": "Dim It",
+    "displayName": "Dim It Omarchy",
     "description": "Display and bar dimming with optional monitor-off and lock timers.",
     "category": "Settings",
     "defaultSection": "right",

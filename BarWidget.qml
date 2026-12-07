@@ -8,7 +8,7 @@ import qs.Ui
 
 BarWidget {
   id: root
-  moduleName: "dim-it"
+  moduleName: "io.github.zmata535-dev.dim-it-omarchy"
 
   Commons.Translations { id: strings; directory: Qt.resolvedUrl("i18n") }
 
@@ -42,6 +42,7 @@ BarWidget {
   property bool foregroundSyncPending: false
   property bool idleCycleActive: false
   property int idleElapsedSeconds: 0
+  property int latestServiceStatusRevision: -1
   property bool idleStatusLoaded: false
   property bool omarchyIdleEnabled: false
   property bool omarchyIdleStatusLoaded: false
@@ -54,7 +55,7 @@ BarWidget {
   readonly property bool anyPopupCardOpen: !!(root.bar && root.bar.activePopout !== null)
   readonly property color themeForeground: root.bar ? root.bar.barForeground : Commons.Color.bar.text
   readonly property color themeActiveColor: root.bar ? root.bar.urgent : Commons.Color.urgent
-  readonly property string foregroundScript: Quickshell.env("HOME") + "/.config/omarchy/plugins/dim-it/bar-foreground.py"
+  readonly property string foregroundScript: Quickshell.env("HOME") + "/.config/omarchy/plugins/io.github.zmata535-dev.dim-it-omarchy/bar-foreground.py"
 
   function open() { popupOpen = true }
   function close() { popupOpen = false }
@@ -70,6 +71,10 @@ BarWidget {
     var status = null
     try { status = JSON.parse(String(raw)) } catch (e) { status = null }
     if (!status || typeof status !== "object") return
+    if (typeof status.statusRevision === "number") {
+      if (status.statusRevision < root.latestServiceStatusRevision) return
+      root.latestServiceStatusRevision = status.statusRevision
+    }
     idleCycleActive = status.isIdle === true || status.barTimerIdle === true
     var elapsed = status.isIdle === true && typeof status.idleElapsedSeconds === "number"
       ? status.idleElapsedSeconds : status.barIdleElapsedSeconds

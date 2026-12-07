@@ -12,6 +12,7 @@ Item {
   property var shell: null
   readonly property string home: Quickshell.env("HOME")
   readonly property string configPath: home + "/.config/omarchy/dim-it.json"
+  readonly property string barForegroundScript: home + "/.config/omarchy/plugins/io.github.zmata535-dev.dim-it-omarchy/bar-foreground.py"
   readonly property string stayAwakePath: home + "/.local/state/omarchy/indicators/stay-awake"
   readonly property string togglePath: home + "/.local/state/omarchy/toggles"
 
@@ -35,9 +36,11 @@ Item {
   property bool actionIdle: false
   property double actionIdleSinceMs: 0
   property int actionIdleElapsedSeconds: 0
+  property int actionIdleMonitorTimeoutSeconds: 0
   property bool barPlaybackIdle: false
   property double barPlaybackIdleSinceMs: 0
   property int barPlaybackElapsedSeconds: 0
+  property int playbackIdleMonitorTimeoutSeconds: 0
   property bool screensaverStartedThisCycle: false
   property bool screensaverLaunchPending: false
   property var screensaverWindows: ({})
@@ -46,6 +49,9 @@ Item {
   property bool enabled: true
   property bool barColorDuringPlayback: false
   property bool blinkClockEnabled: true
+  // The active idle-action timer owns this phase and pushes it to the clock.
+  property int clockBlinkPhase: 0
+  property double barWidgetStatusRevision: 0
   property bool stayAwake: false
   property int savedBrightness: 0
   property bool isDimmed: false
@@ -69,9 +75,12 @@ Item {
   function setPopupCardOpen(open) {
     root.popupCardOpen = open === true
     if (root.popupCardOpen) {
+      root.clockBlinkPhase = 0
       root.lastInsideBarAt = Date.now()
       if (root.barHidden) root.setBarHidden(false)
     }
+    root.notifyBarWidgetStatus()
+    root.notifyClockStatus()
   }
 
   function readBarPosition(raw) {
@@ -156,8 +165,9 @@ Item {
   }
   readonly property bool barPlaybackOverrideActive: root.barColorDuringPlayback && root.playbackActive && root.monitorShouldBeActive
   property bool barPlaybackMonitorWasIdle: false
-  readonly property bool barGrayActive: root.barPlaybackIdle
-    || (root.actionIdle && root.actionIdleElapsedSeconds >= root.barDimSeconds)
+  // Keep bar text and indicators readable while any bar popup is open.
+  readonly property bool barGrayActive: !root.popupCardOpen && (root.barPlaybackIdle
+    || (root.actionIdle && root.actionIdleElapsedSeconds >= root.barDimSeconds))
 
   function applyConfig(raw) {
     var parsed = null
@@ -325,6 +335,27 @@ Item {
     root.endActionIdle("activity")
   }
 
+  // Match Omarchy's native idle service: a changed timeout needs a short
+  // disable/re-enable pulse so the Wayland idle notification is rebound.
+  function retimeActionIdleMonitor() {
+    var timeout = Math.max(0, root.firstActionTimeoutSeconds)
+    if (actionIdleMonitor.isIdle || root.actionIdleMonitorTimeoutSeconds === timeout) return
+    if (root.monitorShouldBeActive && root.actionIdleMonitorTimeoutSeconds > 0)
+      actionIdleMonitorRearmTimer.restart()
+    root.actionIdleMonitorTimeoutSeconds = timeout
+  }
+
+  function retimePlaybackIdleMonitor() {
+    var timeout = Math.max(0, root.barDimSeconds)
+    if (playbackIdleMonitor.isIdle || root.playbackIdleMonitorTimeoutSeconds === timeout) return
+    if (root.barPlaybackOverrideActive && root.playbackIdleMonitorTimeoutSeconds > 0)
+      playbackIdleMonitorRearmTimer.restart()
+    root.playbackIdleMonitorTimeoutSeconds = timeout
+  }
+
+  onFirstActionTimeoutSecondsChanged: retimeActionIdleMonitor()
+  onBarDimSecondsChanged: retimePlaybackIdleMonitor()
+
   function setScreensaverWindow(address, visible) {
     var key = String(address || "")
     if (!key) return
@@ -423,6 +454,7 @@ Item {
   }
 
   onBarPlaybackOverrideActiveChanged: {
+    root.retimePlaybackIdleMonitor()
     if (!barPlaybackOverrideActive && barPlaybackMonitorWasIdle) {
       barPlaybackMonitorWasIdle = false
       barPlaybackIdle = false
@@ -443,26 +475,50 @@ Item {
   IdleMonitor {
     id: actionIdleMonitor
     enabled: root.monitorShouldBeActive && root.firstActionTimeoutSeconds > 0
-    timeout: Math.max(1, root.firstActionTimeoutSeconds)
+      && root.actionIdleMonitorTimeoutSeconds > 0 && !actionIdleMonitorRearmTimer.running
+    timeout: root.actionIdleMonitorTimeoutSeconds
     respectInhibitors: true
-    onIsIdleChanged: if (isIdle) root.beginActionIdle(); else root.handleActionMonitorActive()
+    onIsIdleChanged: {
+      if (isIdle) root.beginActionIdle()
+      else {
+        root.handleActionMonitorActive()
+        root.retimeActionIdleMonitor()
+      }
+    }
     Component.onCompleted: if (isIdle) root.beginActionIdle()
+  }
+
+  Timer {
+    id: actionIdleMonitorRearmTimer
+    interval: 150
+    repeat: false
   }
 
   IdleMonitor {
     id: playbackIdleMonitor
     enabled: root.barPlaybackOverrideActive && root.barDimSeconds > 0
-    timeout: Math.max(1, root.barDimSeconds)
+      && root.playbackIdleMonitorTimeoutSeconds > 0 && !playbackIdleMonitorRearmTimer.running
+    timeout: root.playbackIdleMonitorTimeoutSeconds
     respectInhibitors: false
-    onIsIdleChanged: root.updatePlaybackIdle(isIdle)
+    onIsIdleChanged: {
+      root.updatePlaybackIdle(isIdle)
+      if (!isIdle) root.retimePlaybackIdleMonitor()
+    }
     Component.onCompleted: if (isIdle) root.updatePlaybackIdle(true)
   }
 
   Timer {
+    id: playbackIdleMonitorRearmTimer
+    interval: 150
+    repeat: false
+  }
+
+  Timer {
     interval: 1000
-    running: root.actionIdle || (root.barPlaybackOverrideActive && root.barPlaybackMonitorWasIdle)
+    running: root.actionIdle || (root.barPlaybackOverrideActive && root.barPlaybackMonitorWasIdle) || root.manualTest
     repeat: true
     onTriggered: {
+      var blinkWasActive = root.barGrayActive || root.manualTest
       if (root.actionIdle) {
         root.actionIdleElapsedSeconds = Math.max(0,
           Math.floor((Date.now() - root.actionIdleSinceMs) / 1000))
@@ -470,6 +526,11 @@ Item {
       }
       if (root.barPlaybackOverrideActive)
         root.updatePlaybackIdle(playbackIdleMonitor.isIdle)
+      if (root.blinkClockEnabled && !root.popupCardOpen && blinkWasActive) {
+        root.clockBlinkPhase = (root.clockBlinkPhase + 1) % 2
+        // Clock phase follows this same tick as the bar-gray elapsed time.
+        root.notifyClockStatus()
+      }
     }
   }
 
@@ -550,6 +611,7 @@ Item {
 
   onMonitorShouldBeActiveChanged: {
     if (!monitorShouldBeActive) root.restoreIdleEffects()
+    else root.retimeActionIdleMonitor()
   }
 
   function notifyScreenDimState() {
@@ -573,25 +635,61 @@ Item {
   function notifyClockStatus() {
     Quickshell.execDetached(["omarchy-shell", "-q", "omarchy.clock", "setDimItStatus", JSON.stringify({
       barTimerIdle: root.barGrayActive,
-      testDimActive: root.manualTest,
+      testDimActive: root.manualTest && !root.popupCardOpen,
       isDimmed: root.isDimmed,
-      blinkClockEnabled: root.blinkClockEnabled
+      blinkClockEnabled: root.blinkClockEnabled,
+      blinkPhase: root.clockBlinkPhase
     })])
   }
 
   function notifyBarWidgetStatus() {
     var elapsed = root.actionIdle ? root.actionIdleElapsedSeconds : root.barPlaybackElapsedSeconds
-    Quickshell.execDetached(["omarchy-shell", "-q", "dim-it", "setServiceStatus", JSON.stringify({
-      isIdle: root.actionIdle,
-      testDimActive: root.manualTest,
+    root.barWidgetStatusRevision = Math.max(Date.now(), root.barWidgetStatusRevision + 1)
+    Quickshell.execDetached(["omarchy-shell", "-q", "io.github.zmata535-dev.dim-it-omarchy", "setServiceStatus", JSON.stringify({
+      isIdle: root.actionIdle && !root.popupCardOpen,
+      testDimActive: root.manualTest && !root.popupCardOpen,
       barTimerIdle: root.barGrayActive,
-      idleElapsedSeconds: root.actionIdleElapsedSeconds,
-      barIdleElapsedSeconds: elapsed
+      idleElapsedSeconds: root.popupCardOpen ? 0 : root.actionIdleElapsedSeconds,
+      barIdleElapsedSeconds: root.popupCardOpen ? 0 : elapsed,
+      statusRevision: root.barWidgetStatusRevision
     })])
   }
 
   function notifyBarWidgetWake() {
-    Quickshell.execDetached(["omarchy-shell", "-q", "dim-it", "restoreBarForegroundOnWake"])
+    root.barWidgetStatusRevision = Math.max(Date.now(), root.barWidgetStatusRevision + 1)
+    Quickshell.execDetached(["omarchy-shell", "-q", "io.github.zmata535-dev.dim-it-omarchy", "setServiceStatus", JSON.stringify({
+      isIdle: false,
+      testDimActive: false,
+      barTimerIdle: false,
+      idleElapsedSeconds: 0,
+      barIdleElapsedSeconds: 0,
+      statusRevision: root.barWidgetStatusRevision
+    })])
+  }
+
+  function scheduleFinalBarForegroundRestore() {
+    if (root.barGrayActive || root.manualTest) return
+    barForegroundWakeRestoreTimer.restart()
+  }
+
+  Timer {
+    id: barForegroundWakeRestoreTimer
+    interval: 750
+    repeat: false
+    onTriggered: {
+      if (root.barGrayActive || root.manualTest || barForegroundWakeRestoreProcess.running) return
+      root.notifyClockStatus()
+      barForegroundWakeRestoreProcess.running = true
+    }
+  }
+
+  Process {
+    id: barForegroundWakeRestoreProcess
+    command: ["python3", root.barForegroundScript, "restore"]
+    onExited: function(exitCode) {
+      if (exitCode !== 0)
+        console.warn("Dim-It: final theme foreground restore failed with exit code " + exitCode)
+    }
   }
 
   onIsDimmedChanged: {
@@ -605,14 +703,20 @@ Item {
   onBarGrayActiveChanged: {
     // Start the clock blink and foreground override from the same edge before
     // best-effort notifications to optional modules are queued.
+    clockBlinkPhase = 0
     notifyClockStatus()
     if (barGrayActive) notifyBarWidgetStatus()
-    else notifyBarWidgetWake()
+    else {
+      notifyBarWidgetWake()
+      scheduleFinalBarForegroundRestore()
+    }
     notifyBarGrayState()
   }
   onManualTestChanged: {
+    if (!manualTest && !barGrayActive) clockBlinkPhase = 0
     notifyBarWidgetStatus()
     notifyClockStatus()
+    if (!manualTest && !barGrayActive) scheduleFinalBarForegroundRestore()
   }
   onBlinkClockEnabledChanged: notifyClockStatus()
   Component.onCompleted: {
@@ -746,15 +850,27 @@ Item {
         lockStartedThisCycle: root.lockStartedThisCycle,
         playbackActive: root.playbackActive,
         dimPercentage: root.dimPercentage,
-        isDimmed: root.isDimmed, testDimActive: root.manualTest, isIdle: root.isIdle,
+        isDimmed: root.isDimmed, testDimActive: root.manualTest && !root.popupCardOpen,
+        isIdle: root.isIdle && !root.popupCardOpen,
         barGrayActive: root.barGrayActive,
+        firstActionTimeoutSeconds: root.firstActionTimeoutSeconds,
+        actionIdleMonitorEnabled: actionIdleMonitor.enabled,
+        actionIdleMonitorIsIdle: actionIdleMonitor.isIdle,
+        actionIdleMonitorTimeoutSeconds: actionIdleMonitor.timeout,
+        actionIdleMonitorRearming: actionIdleMonitorRearmTimer.running,
+        playbackIdleMonitorEnabled: playbackIdleMonitor.enabled,
+        playbackIdleMonitorIsIdle: playbackIdleMonitor.isIdle,
+        playbackIdleMonitorTimeoutSeconds: playbackIdleMonitor.timeout,
+        playbackIdleMonitorRearming: playbackIdleMonitorRearmTimer.running,
         blinkClockEnabled: root.blinkClockEnabled,
-        barTimerIdle: root.barPlaybackIdle || (root.actionIdle && root.actionIdleElapsedSeconds >= root.barDimSeconds),
+        blinkPhase: root.clockBlinkPhase,
+        statusRevision: root.barWidgetStatusRevision,
+        barTimerIdle: root.barGrayActive,
         barIdleElapsedSeconds: Math.max(
           root.barPlaybackIdle ? root.barPlaybackElapsedSeconds : 0,
           root.actionIdle ? root.actionIdleElapsedSeconds : 0
         ),
-        idleElapsedSeconds: root.actionIdleElapsedSeconds })
+        idleElapsedSeconds: root.popupCardOpen ? 0 : root.actionIdleElapsedSeconds })
     }
     function triggerDim(): void { root.handleDimIdle(true) }
     function triggerActive(): void { root.handleActive() }

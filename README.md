@@ -1,12 +1,19 @@
-# Dim It
+# Dim It Omarchy
 
 Dim It is a standalone Omarchy shell plugin. It is **not a fork of a stock Omarchy plugin**. It integrates with Omarchy's shell, bar, theme, lock, and idle behavior. The upstream reference is [Omarchy](https://github.com/omacom/omarchy), especially its [shell bar](https://github.com/omacom/omarchy/tree/master/shell/plugins/bar) and [native idle service](https://github.com/omacom/omarchy/tree/master/shell/plugins/services/idle). The optional [zm.clock widget](https://github.com/zmata535-dev/Overriders/tree/main/zm.clock) provides Dim-It's clock blink integration. Dim It does not copy or modify Omarchy's stock files.
+
+Dim It Omarchy is licensed under the [MIT License](LICENSE).
 
 ## Install
 
 ```sh
 omarchy plugin add https://github.com/zmata535-dev/Omarchy-Dim-It.git --enable
 ```
+
+To install without enabling it immediately, omit `--enable`; Omarchy will ask
+whether to enable the plugin after copying it. Review the source before
+enabling it: plugins run inside the desktop shell with the access of your user
+account.
 
 The plugin's settings are saved in `~/.config/omarchy/dim-it.json`. Its temporary bar foreground override is applied through the user-owned `~/.config/omarchy/shell.toml`; no stock Omarchy files are changed.
 
@@ -36,7 +43,7 @@ The helper is `bar-foreground.py`; it edits only the two `[bar]` foreground valu
 
 ### Clock blink
 
-The optional clock blink is implemented by the [`zm.clock` widget](https://github.com/zmata535-dev/Overriders/tree/main/zm.clock), not by Dim It's service. For it to be visible, `zm.clock` must be on the bar and its widget implementation must include the Dim-It status integration. While the bar-color timer or the manual test is active, the clock alternates every second: **white and black** if the display is not dimmed, or **gray (`#808080`) and black** if the display is dimmed. Turning off clock blinking returns the clock to the bar's normal foreground. When Dim-It is inactive, the clock follows the theme/bar foreground.
+The optional clock blink is implemented by the [`zm.clock` widget](https://github.com/zmata535-dev/Overriders/tree/main/zm.clock), not by Dim It's service. For it to be visible, `zm.clock` must be on the bar and its widget implementation must include the Dim-It status integration. It receives its phase from Dim-It's existing idle-action timer, so the clock has no separate blink timer and stays synchronized with the bar-color timer. While the bar-color timer or the manual test is active, the clock alternates every second: **white and black** if the display is not dimmed, or **gray (`#808080`) and black** if the display is dimmed. Turning off clock blinking returns the clock to the bar's normal foreground. When Dim-It is inactive, the clock follows the theme/bar foreground.
 
 ### Omarchy Idle override
 
@@ -56,6 +63,20 @@ When Omarchy Idle is disabled, Dim It uses its own saved screensaver and lock va
 | Quickshell MPRIS and Wayland idle-monitor APIs | Detect media playback and idle/inhibitor state. | Without MPRIS playback information, the playback-only bar-color override cannot activate. Normal inhibitor-respecting idle actions remain available. |
 | `zm.clock` widget (optional) | Displays the Dim-It clock blink state. | Without the integrated clock widget, other bar widgets still use the temporary foreground, but the clock does not blink. |
 
+## Remove
+
+Disable and remove the plugin with:
+
+```sh
+omarchy plugin remove io.github.zmata535-dev.dim-it-omarchy
+```
+
+This removes the plugin managed by Omarchy. Dim It's settings remain in
+`~/.config/omarchy/dim-it.json`; remove that file yourself if you also want to
+delete your saved settings. If the bar foreground was left overridden after an
+unexpected shell exit, restore the current theme colors with the recovery
+command below before removing the plugin.
+
 Dim-It's timer/status IPC calls are:
 
 ```sh
@@ -68,7 +89,7 @@ omarchy-shell dim-it.service reloadSettings
 If the bar foreground needs manual recovery, restore the active theme colors and saved bar background with:
 
 ```sh
-python3 ~/.config/omarchy/plugins/dim-it/bar-foreground.py restore
+python3 ~/.config/omarchy/plugins/io.github.zmata535-dev.dim-it-omarchy/bar-foreground.py restore
 ```
 
 To inspect the temporary bar setting, see `[bar]` in `~/.config/omarchy/shell.toml`; the helper's saved restore state is under `~/.local/state/omarchy/plugins/dim-it/`.
