@@ -553,11 +553,11 @@ Item {
   }
 
   function notifyColumnControlDimState() {
-    Quickshell.execDetached(["omarchy-shell", "-q", "columncontrol.service", "setScreenDimmed", root.isDimmed ? "true" : "false"])
+    Quickshell.execDetached(["omarchy-shell", "-q", "hotcorners.service", "setScreenDimmed", root.isDimmed ? "true" : "false"])
   }
 
   function notifyColumnControlBarGrayState() {
-    Quickshell.execDetached(["omarchy-shell", "-q", "columncontrol.service", "setBarGrayActive", root.barGrayActive ? "true" : "false"])
+    Quickshell.execDetached(["omarchy-shell", "-q", "hotcorners.service", "setBarGrayActive", root.barGrayActive ? "true" : "false"])
   }
 
   function notifyClockStatus() {
