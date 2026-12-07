@@ -594,11 +594,16 @@ Item {
     notifyScreenDimState()
     notifyClockStatus()
   }
-  onActionIdleChanged: notifyBarWidgetStatus()
-  onBarGrayActiveChanged: {
-    notifyBarGrayState()
+  onActionIdleChanged: {
     notifyBarWidgetStatus()
+    if (actionIdle && actionIdleElapsedSeconds >= barDimSeconds) notifyBarGrayState()
+  }
+  onBarGrayActiveChanged: {
+    // Start the clock blink and foreground override from the same edge before
+    // best-effort notifications to optional modules are queued.
     notifyClockStatus()
+    notifyBarWidgetStatus()
+    notifyBarGrayState()
   }
   onManualTestChanged: {
     notifyBarWidgetStatus()

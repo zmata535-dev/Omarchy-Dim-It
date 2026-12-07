@@ -106,7 +106,23 @@ def replace_keys(values: dict[str, str | None]) -> None:
         except FileNotFoundError:
             pass
         return
-    CONFIG.write_text("".join(lines))
+    # Replace atomically so Color.qml's watcher sees one complete TOML file,
+    # never an empty or half-written foreground during a blink transition.
+    try:
+        mode = CONFIG.stat().st_mode & 0o777
+    except FileNotFoundError:
+        mode = 0o600
+    fd, temporary = tempfile.mkstemp(dir=CONFIG.parent, prefix=".dim-it-colors.")
+    try:
+        with os.fdopen(fd, "w") as stream:
+            stream.write("".join(lines))
+        os.chmod(temporary, mode)
+        os.replace(temporary, CONFIG)
+    finally:
+        try:
+            os.unlink(temporary)
+        except FileNotFoundError:
+            pass
 
 
 def darken(color: str, factor: float) -> str:

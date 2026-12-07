@@ -118,6 +118,7 @@ BarWidget {
     foregroundSync.running = true
   }
   onIndicatorDimmedChanged: syncBarForeground()
+  onBarDimSecondsChanged: syncBarForeground()
   onForegroundModeChanged: if (indicatorDimmed) syncBarForeground()
   onThemeForegroundChanged: if (indicatorDimmed) syncBarForeground()
   onThemeActiveColorChanged: if (indicatorDimmed) syncBarForeground()
