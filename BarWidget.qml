@@ -313,7 +313,7 @@ BarWidget {
   }
   Process {
     id: dimItServiceStatusProcess
-    command: ["omarchy-shell", "dim-it.service", "status"]
+    command: ["omarchy-shell", "-q", "dim-it.service", "status"]
     stdout: StdioCollector {
       waitForEnd: true
       onStreamFinished: root.applyDimItServiceStatus(String(text || ""))

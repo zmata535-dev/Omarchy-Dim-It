@@ -553,18 +553,36 @@ Item {
   }
 
   function notifyColumnControlDimState() {
-    Quickshell.execDetached(["omarchy-shell", "columncontrol.service", "setScreenDimmed", root.isDimmed ? "true" : "false"])
+    Quickshell.execDetached(["omarchy-shell", "-q", "columncontrol.service", "setScreenDimmed", root.isDimmed ? "true" : "false"])
   }
 
   function notifyColumnControlBarGrayState() {
-    Quickshell.execDetached(["omarchy-shell", "columncontrol.service", "setBarGrayActive", root.barGrayActive ? "true" : "false"])
+    Quickshell.execDetached(["omarchy-shell", "-q", "columncontrol.service", "setBarGrayActive", root.barGrayActive ? "true" : "false"])
   }
 
-  onIsDimmedChanged: notifyColumnControlDimState()
-  onBarGrayActiveChanged: notifyColumnControlBarGrayState()
+  function notifyClockStatus() {
+    Quickshell.execDetached(["omarchy-shell", "-q", "omarchy.clock", "setDimItStatus", JSON.stringify({
+      barTimerIdle: root.barGrayActive,
+      testDimActive: root.manualTest,
+      isDimmed: root.isDimmed,
+      blinkClockEnabled: root.blinkClockEnabled
+    })])
+  }
+
+  onIsDimmedChanged: {
+    notifyColumnControlDimState()
+    notifyClockStatus()
+  }
+  onBarGrayActiveChanged: {
+    notifyColumnControlBarGrayState()
+    notifyClockStatus()
+  }
+  onManualTestChanged: notifyClockStatus()
+  onBlinkClockEnabledChanged: notifyClockStatus()
   Component.onCompleted: {
     notifyColumnControlDimState()
     notifyColumnControlBarGrayState()
+    notifyClockStatus()
   }
 
   Process {
