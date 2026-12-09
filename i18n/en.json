@@ -31,6 +31,7 @@
   "panel.save_error": "Could not read or save Omarchy idle settings.",
   "panel.foreground": "BAR COLOR",
   "panel.blink_clock": "BLINK CLOCK",
+  "panel.blink_phase_duration": "PHASE DURATION",
   "panel.mode": "%1 · %2",
   "panel.clock_mode_off": "Disable blinking",
   "panel.clock_mode_1": "Black / theme",

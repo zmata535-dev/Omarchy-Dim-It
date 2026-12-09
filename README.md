@@ -29,7 +29,7 @@ At the start of each idle cycle, Dim It records the focused Hyprland window and 
 
 ### Temporary bar foreground
 
-When the bar-color deadline is reached, Dim It temporarily overrides the shared bar text and active foreground through the user's `shell.toml`, and sets the bar background to fully transparent. Choose **Gray** or **Black**. Gray is calculated from the current theme's bar foreground; Black uses black. An optional clock blink uses the installed `zm.clock` plugin's `setBlinkMode` IPC before notifying other plugins that bar graying is active, and stops the blink on wake. If `zm.clock` is unavailable, bar graying continues without clock blinking. On activity, manual restore, disable, or service unload, Dim It reads the currently active theme and restores its `[bar] text` and `[bar] active` colors. The helper avoids restoring a stale foreground from before a theme change.
+When the bar-color deadline is reached, Dim It temporarily overrides the shared bar text and active foreground through the user's `shell.toml`, and sets the bar background to fully transparent. Choose **Gray** or **Black**. Gray is calculated from the current theme's bar foreground; Black uses black. An optional clock blink uses the installed `zm.clock` plugin; choose a blink mode and phase duration from 1 to 10 seconds. If `zm.clock` supports `setBlinkModeWithDuration`, Dim It applies the selected duration to both phases; with an older version, it falls back to that plugin's one-second blink mode. If `zm.clock` is unavailable, bar graying continues without clock blinking. On activity, manual restore, disable, or service unload, Dim It reads the currently active theme and restores its `[bar] text` and `[bar] active` colors. The helper avoids restoring a stale foreground from before a theme change.
 
 The card's **Test** button previews the selected bar color and, when enabled, the selected clock blink mode. It leaves the card open; press it again or close the card to stop the preview.
 
@@ -50,6 +50,7 @@ When Omarchy Idle is disabled, Dim It uses its own saved screensaver and lock va
 | `omarchy-brightness-display` | Applies and restores display brightness. | Use the display's brightness controls and manually restore the foreground below if necessary. |
 | Python 3.11+ standard library | `bar-foreground.py` uses `tomllib` to read active theme colors and safely update the user's TOML configuration. | Run the helper with the system `python3`; no third-party Python packages are required. |
 | Quickshell MPRIS and Wayland idle-monitor APIs | Detect media playback and idle/inhibitor state. | Without MPRIS playback information, the playback-only bar-color override cannot activate. Normal inhibitor-respecting idle actions remain available. |
+| `zm.clock` plugin | Optional clock blink; `setBlinkModeWithDuration` applies the selected phase duration to both phases. | Older versions use their one-second `setBlinkMode`; if the plugin is unavailable, only clock blinking is skipped. |
 
 ## Remove
 

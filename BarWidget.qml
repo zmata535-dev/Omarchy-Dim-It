@@ -31,6 +31,7 @@ BarWidget {
   property string foregroundMode: "very-dark"
   property bool blinkClockEnabled: false
   property int blinkClockMode: 7
+  property int blinkClockPhaseSeconds: 1
   property bool enabled: true
   property bool stayAwake: false
   property bool popupOpen: false
@@ -100,6 +101,8 @@ BarWidget {
   }
   onBlinkClockModeChanged: if (barGrayTestActive)
     Quickshell.execDetached(["omarchy-shell", "dim-it.service", "setBarGrayTestMode", String(blinkClockMode)])
+  onBlinkClockPhaseSecondsChanged: if (barGrayTestActive)
+    Quickshell.execDetached(["omarchy-shell", "dim-it.service", "setBarGrayTestDuration", String(blinkClockPhaseSeconds)])
   onAnyPopupCardOpenChanged: syncPopupCardState()
   Component.onCompleted: {
     syncPopupCardState()
@@ -179,6 +182,8 @@ BarWidget {
     if (typeof parsed.blinkClockEnabled === "boolean") blinkClockEnabled = parsed.blinkClockEnabled
     if (typeof parsed.blinkClockMode === "number" && parsed.blinkClockMode >= 1 && parsed.blinkClockMode <= 15)
       blinkClockMode = Math.round(parsed.blinkClockMode)
+    if (typeof parsed.blinkClockPhaseSeconds === "number" && parsed.blinkClockPhaseSeconds >= 1 && parsed.blinkClockPhaseSeconds <= 10)
+      blinkClockPhaseSeconds = Math.round(parsed.blinkClockPhaseSeconds)
     if (typeof parsed.enabled === "boolean") enabled = parsed.enabled
     settingsDirty = false
     syncIdleDelayValues()
@@ -205,6 +210,7 @@ BarWidget {
       screensaverSeconds: dimItScreensaverSeconds, lockSeconds: dimItLockSeconds, monitorOffSeconds: monitorOffSeconds,
       dimPercentage: dimPercentage, foregroundMode: foregroundMode,
       blinkClockEnabled: blinkClockEnabled, blinkClockMode: blinkClockMode,
+      blinkClockPhaseSeconds: blinkClockPhaseSeconds,
       barColorDuringPlayback: barColorDuringPlayback,
       enabled: enabled }
     var output = JSON.stringify(data, null, 2) + "\n"
@@ -236,6 +242,10 @@ BarWidget {
       blinkClockEnabled = true
       blinkClockMode = mode
     }
+    settingsDirty = true
+  }
+  function selectBlinkClockPhase(seconds) {
+    blinkClockPhaseSeconds = Math.max(1, Math.min(10, Math.round(Number(seconds) || 1)))
     settingsDirty = true
   }
   function blinkModeColor(mode, phase) {
@@ -604,6 +614,17 @@ BarWidget {
               onClicked: root.selectBlinkClockMode(index)
             }
           }
+        }
+        TimerSetting {
+          visible: root.blinkClockEnabled
+          bar: root.bar
+          label: strings.t("panel.blink_phase_duration")
+          displayValue: strings.t("time.seconds").arg(root.blinkClockPhaseSeconds)
+          value: root.blinkClockPhaseSeconds
+          minimum: 1
+          maximum: 10
+          step: 1
+          onSettingChanged: function(nextValue) { root.selectBlinkClockPhase(nextValue) }
         }
       }
 

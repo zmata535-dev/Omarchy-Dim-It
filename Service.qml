@@ -20,7 +20,9 @@ Item {
   property string foregroundMode: "very-dark"
   property bool blinkClockEnabled: false
   property int blinkClockMode: 7
+  property int blinkClockPhaseSeconds: 1
   property bool clockBlinkOwned: false
+  property bool clockBlinkDurationFallback: false
   property int pendingClockBlinkMode: -1
   property int clockBlinkCommandMode: -1
   property bool barGrayTestActive: false
@@ -119,6 +121,13 @@ Item {
     root.notifyBarGrayState()
   }
 
+  function setBarGrayTestDuration(seconds) {
+    var selectedDuration = Math.round(Number(seconds))
+    if (!root.barGrayTestActive || selectedDuration < 1 || selectedDuration > 10
+        || selectedDuration === root.blinkClockPhaseSeconds) return
+    root.blinkClockPhaseSeconds = selectedDuration
+  }
+
   function applyConfig(raw) {
     var parsed = null
     try { parsed = JSON.parse(String(raw || "")) } catch (e) { parsed = null }
@@ -138,6 +147,8 @@ Item {
     if (typeof parsed.blinkClockEnabled === "boolean") blinkClockEnabled = parsed.blinkClockEnabled
     if (typeof parsed.blinkClockMode === "number" && parsed.blinkClockMode >= 1 && parsed.blinkClockMode <= 15)
       blinkClockMode = Math.round(parsed.blinkClockMode)
+    if (typeof parsed.blinkClockPhaseSeconds === "number" && parsed.blinkClockPhaseSeconds >= 1 && parsed.blinkClockPhaseSeconds <= 10)
+      blinkClockPhaseSeconds = Math.round(parsed.blinkClockPhaseSeconds)
     screensaverSeconds = typeof parsed.screensaverSeconds === "number" && parsed.screensaverSeconds >= 0
       ? Math.round(parsed.screensaverSeconds) : screensaverSeconds
     screensaverSeconds = Math.min(1800, screensaverSeconds)
@@ -586,7 +597,10 @@ Item {
 
   function startClockBlinkCommand(mode) {
     root.clockBlinkCommandMode = mode
-    clockBlinkProcess.command = ["omarchy-shell", "zm.clock", "setBlinkMode", String(mode)]
+    root.clockBlinkDurationFallback = false
+    clockBlinkProcess.command = mode > 0
+      ? ["omarchy-shell", "zm.clock", "setBlinkModeWithDuration", String(mode), String(root.blinkClockPhaseSeconds)]
+      : ["omarchy-shell", "zm.clock", "setBlinkMode", "0"]
     clockBlinkProcess.running = true
   }
 
@@ -605,6 +619,15 @@ Item {
     onExited: function(exitCode) {
       var completedMode = root.clockBlinkCommandMode
       root.clockBlinkCommandMode = -1
+      if (exitCode !== 0 && completedMode > 0 && !root.clockBlinkDurationFallback) {
+        root.clockBlinkDurationFallback = true
+        root.clockBlinkCommandMode = completedMode
+        console.warn("Dim-It: clock duration IPC unavailable; using one-second phases")
+        clockBlinkProcess.command = ["omarchy-shell", "zm.clock", "setBlinkMode", String(completedMode)]
+        clockBlinkProcess.running = true
+        return
+      }
+      root.clockBlinkDurationFallback = false
       if (exitCode === 0) root.clockBlinkOwned = completedMode > 0
       else console.warn("Dim-It: zm.clock blink command failed with exit code " + exitCode)
       if (root.pendingClockBlinkMode >= 0) {
@@ -622,6 +645,7 @@ Item {
   onBlinkClockEnabledChanged: if (root.barGrayActive || root.clockBlinkOwned) notifyBarGrayState()
   onBlinkClockModeChanged: if (root.barGrayActive
     && (root.blinkClockEnabled || root.barGrayTestActive)) notifyBarGrayState()
+  onBlinkClockPhaseSecondsChanged: if (root.barGrayActive) notifyBarGrayState()
 
   function notifyBarWidgetStatus() {
     root.barWidgetStatusRevision = Math.max(Date.now(), root.barWidgetStatusRevision + 1)
@@ -724,6 +748,7 @@ Item {
     function startBarGrayTest(mode: int): void { root.startBarGrayTest(mode) }
     function stopBarGrayTest(): void { root.stopBarGrayTest() }
     function setBarGrayTestMode(mode: int): void { root.setBarGrayTestMode(mode) }
+    function setBarGrayTestDuration(seconds: int): void { root.setBarGrayTestDuration(seconds) }
   }
 
   Component.onDestruction: {
