@@ -23,6 +23,8 @@ The plugin's settings are saved in `~/.config/omarchy/dim-it.json`. Its temporar
 
 Dim It uses Quickshell `IdleMonitor` events for the independent display-dim, bar-color, monitor-off, screensaver, and lock deadlines. It has no QML `Timer` components, ticking countdown, or clock blink. Display dimming saves the current brightness and applies the selected percentage with `omarchy-brightness-display`; activity restores the saved brightness. Monitor-off uses Hyprland DPMS dispatch and is re-enabled on activity. Screensaver and lock are managed by Dim It only while Omarchy Idle is disabled.
 
+At the start of each idle cycle, Dim It records the focused Hyprland window and a pointer position inside it. On activity, after re-enabling a monitor if needed, it returns the pointer and keyboard focus to that window when it is still available.
+
 `Bar Color During Playback` is a separate option for the bar-color deadline only. When enabled and an MPRIS player is playing, a second Quickshell idle monitor ignores inhibitors and can still gray the bar. It does not make display dimming, screensaver, monitor-off, or lock ignore inhibitors.
 
 ### Temporary bar foreground

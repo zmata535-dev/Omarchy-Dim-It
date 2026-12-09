@@ -12,6 +12,7 @@ Item {
   readonly property string home: Quickshell.env("HOME")
   readonly property string configPath: home + "/.config/omarchy/dim-it.json"
   readonly property string barForegroundScript: home + "/.config/omarchy/plugins/io.github.zmata535-dev.dim-it-omarchy/bar-foreground.py"
+  readonly property string focusSnapshotScript: home + "/.config/omarchy/plugins/io.github.zmata535-dev.dim-it-omarchy/focus-snapshot.py"
   readonly property string stayAwakePath: home + "/.local/state/omarchy/indicators/stay-awake"
   property bool popupCardOpen: false
   property int displayDimSeconds: 60
@@ -44,6 +45,11 @@ Item {
   property bool omarchyIdleEnabled: false
   property bool omarchyIdleStatusLoaded: false
   property bool restartingIdleMonitors: false
+  property string idleWindowAddress: ""
+  property int idlePointerX: -1
+  property int idlePointerY: -1
+  property bool idleFocusSnapshotReady: false
+  property bool focusRestorePending: false
 
   function restartIdleMonitors() {
     if (root.restartingIdleMonitors) return
@@ -236,6 +242,11 @@ Item {
 
   function beginActionIdle() {
     if (root.actionIdle || root.firstActionTimeoutSeconds <= 0) return
+    root.idleFocusSnapshotReady = false
+    root.idleWindowAddress = ""
+    root.idlePointerX = -1
+    root.idlePointerY = -1
+    idleFocusSnapshotProcess.running = true
     root.actionIdle = true
     root.screensaverStartedThisCycle = false
     root.monitorWasTurnedOff = false
@@ -251,10 +262,27 @@ Item {
     root.resetScreensaverWindows()
     if (hadActionState) root.handleActive()
     root.restoreMonitor()
+    if (reason === "activity" || reason === "screensaver-dismissed") {
+      root.focusRestorePending = true
+      root.maybeRestoreAppFocus()
+    }
     // Idle monitors can report activity in different orders, so publish the
     // restored state directly as well as through the bar-color state change.
     if (reason === "activity" || reason === "screensaver-dismissed")
       root.notifyWakeStatus()
+  }
+
+  function restoreAppFocus() {
+    if (!root.idleFocusSnapshotReady || !root.idleWindowAddress) return
+    pointerFocusRestoreProcess.command = ["hyprctl", "dispatch", "movecursor",
+      String(root.idlePointerX), String(root.idlePointerY)]
+    pointerFocusRestoreProcess.running = true
+  }
+
+  function maybeRestoreAppFocus() {
+    if (!root.focusRestorePending || !root.idleFocusSnapshotReady || monitorRestoreProcess.running) return
+    root.focusRestorePending = false
+    root.restoreAppFocus()
   }
 
   function handleActionMonitorActive() {
@@ -264,9 +292,11 @@ Item {
   }
 
   function restoreMonitor() {
-    if (!root.monitorWasTurnedOff) return
+    if (!root.monitorWasTurnedOff) return false
     root.monitorWasTurnedOff = false
-    Quickshell.execDetached(["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "enable" })'])
+    monitorRestoreProcess.command = ["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "enable" })']
+    monitorRestoreProcess.running = true
+    return true
   }
 
   function setScreensaverWindow(address, visible) {
@@ -354,6 +384,70 @@ Item {
       else root.handleActionMonitorActive()
     }
     Component.onCompleted: if (isIdle && !root.restartingIdleMonitors) root.beginActionIdle()
+  }
+
+  Process {
+    id: idleFocusSnapshotProcess
+    command: ["python3", root.focusSnapshotScript]
+    stdout: StdioCollector {
+      waitForEnd: true
+      onStreamFinished: {
+        var snapshot = null
+        try { snapshot = JSON.parse(String(text || "")) } catch (e) { snapshot = null }
+        var address = String(snapshot ? snapshot.address : "")
+        var x = Number(snapshot ? snapshot.x : -1)
+        var y = Number(snapshot ? snapshot.y : -1)
+        if (!/^0x[0-9a-f]+$/i.test(address) || !Number.isInteger(x) || !Number.isInteger(y)) {
+          root.idleFocusSnapshotReady = false
+          root.focusRestorePending = false
+          return
+        }
+        root.idleWindowAddress = address
+        root.idlePointerX = x
+        root.idlePointerY = y
+        root.idleFocusSnapshotReady = true
+        root.maybeRestoreAppFocus()
+      }
+    }
+    onExited: function(exitCode) {
+      if (exitCode !== 0) {
+        root.idleFocusSnapshotReady = false
+        root.focusRestorePending = false
+      }
+    }
+  }
+
+  Process {
+    id: monitorRestoreProcess
+    command: []
+    onExited: function(exitCode) {
+      if (exitCode !== 0) console.warn("Dim-It: could not re-enable the display after wake")
+      root.maybeRestoreAppFocus()
+    }
+  }
+
+  Process {
+    id: pointerFocusRestoreProcess
+    command: []
+    onExited: function(exitCode) {
+      if (exitCode !== 0) {
+        console.warn("Dim-It: could not restore pointer position after wake")
+        return
+      }
+      keyboardFocusRestoreProcess.command = ["hyprctl", "dispatch", "focuswindow",
+        "address:" + root.idleWindowAddress]
+      keyboardFocusRestoreProcess.running = true
+    }
+  }
+
+  Process {
+    id: keyboardFocusRestoreProcess
+    command: []
+    onExited: function(exitCode) {
+      if (exitCode !== 0)
+        console.warn("Dim-It: could not restore application keyboard focus after wake")
+      root.idleFocusSnapshotReady = false
+    }
   }
 
   IdleMonitor {
@@ -476,15 +570,6 @@ Item {
     if (!monitorShouldBeActive) root.restoreIdleEffects()
   }
 
-  function notifyScreenDimState() {
-    var targets = ["columncontrol", "omarchy-qmenu", "hotcorners.service", "cmenu"]
-    for (var i = 0; i < targets.length; i++) {
-      Quickshell.execDetached([
-        "omarchy-shell", "-q", targets[i], "setScreenDimmed", root.isDimmed ? "true" : "false"
-      ])
-    }
-  }
-
   function notifyBarGrayState() {
     var desiredMode = root.barGrayTestActive ? root.barGrayTestMode
       : root.barGrayActive && root.blinkClockEnabled ? root.blinkClockMode : 0
@@ -506,12 +591,6 @@ Item {
   }
 
   function publishBarGrayState() {
-    var targets = ["omarchy-col-switcher", "columncontrol", "omarchy-qmenu", "hotcorners.service", "cmenu"]
-    for (var i = 0; i < targets.length; i++) {
-      Quickshell.execDetached([
-        "omarchy-shell", "-q", targets[i], "setBarGrayActive", root.barGrayActive ? "true" : "false"
-      ])
-    }
     if (root.barGrayActive) {
       root.notifyBarWidgetStatus()
     } else {
@@ -582,9 +661,6 @@ Item {
     }
   }
 
-  onIsDimmedChanged: {
-    notifyScreenDimState()
-  }
   onActionIdleChanged: notifyBarWidgetStatus()
   onBarGrayActiveChanged: {
     if (restartingIdleMonitors) return
@@ -592,7 +668,6 @@ Item {
   }
   Component.onCompleted: {
     checkOmarchyIdleStatus()
-    notifyScreenDimState()
     notifyBarGrayState()
     notifyBarWidgetStatus()
     restoreBarForeground()
