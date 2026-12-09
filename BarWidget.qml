@@ -28,20 +28,19 @@ BarWidget {
   property bool nativeIdleConfigLoaded: false
   property int dimPercentage: 25
   property bool barColorDuringPlayback: false
-  property bool autoHideBar: true
-  property bool blinkClockEnabled: true
   property string foregroundMode: "very-dark"
+  property bool blinkClockEnabled: false
+  property int blinkClockMode: 7
   property bool enabled: true
   property bool stayAwake: false
   property bool popupOpen: false
-  property bool testDimActive: false
+  property bool barGrayTestActive: false
   property bool settingsLoaded: false
   property bool settingsDirty: false
   property bool nativeConfigDirty: false
   property bool saveError: false
   property bool foregroundSyncPending: false
   property bool idleCycleActive: false
-  property int idleElapsedSeconds: 0
   property int latestServiceStatusRevision: -1
   property bool idleStatusLoaded: false
   property bool omarchyIdleEnabled: false
@@ -49,9 +48,9 @@ BarWidget {
   property bool omarchyIdleTogglePending: false
   property string omarchyIdleToggleError: ""
   readonly property bool opened: popupOpen
-  readonly property bool isIdle: idleCycleActive && idleElapsedSeconds >= barDimSeconds
+  readonly property bool isIdle: idleCycleActive
   readonly property bool stayAwakeActive: stayAwake && omarchyIdleEnabled
-  readonly property bool indicatorDimmed: root.isIdle || root.testDimActive
+  readonly property bool indicatorDimmed: root.isIdle || root.barGrayTestActive
   readonly property bool anyPopupCardOpen: !!(root.bar && root.bar.activePopout !== null)
   readonly property color themeForeground: root.bar ? root.bar.barForeground : Commons.Color.bar.text
   readonly property color themeActiveColor: root.bar ? root.bar.urgent : Commons.Color.urgent
@@ -75,16 +74,12 @@ BarWidget {
       if (status.statusRevision < root.latestServiceStatusRevision) return
       root.latestServiceStatusRevision = status.statusRevision
     }
-    idleCycleActive = status.isIdle === true || status.barTimerIdle === true
-    var elapsed = status.isIdle === true && typeof status.idleElapsedSeconds === "number"
-      ? status.idleElapsedSeconds : status.barIdleElapsedSeconds
-    idleElapsedSeconds = idleCycleActive && typeof elapsed === "number"
-      ? Math.max(0, Math.min(18000, Math.floor(elapsed))) : 0
-    if (typeof status.testDimActive === "boolean") testDimActive = status.testDimActive
+    idleCycleActive = status.isIdle === true || status.barColorIdle === true
+    if (typeof status.barGrayTestActive === "boolean") barGrayTestActive = status.barGrayTestActive
     if (typeof status.omarchyIdleEnabled === "boolean") {
       omarchyIdleEnabled = status.omarchyIdleEnabled
       omarchyIdleStatusLoaded = status.omarchyIdleStatusLoaded === true
-      syncIdleTimerValues()
+      syncIdleDelayValues()
     }
     idleStatusLoaded = true
   }
@@ -95,14 +90,16 @@ BarWidget {
     idlePluginToggleProcess.command = ["omarchy-shell", "shell", "setPluginEnabled", "omarchy.idle", value ? "true" : "false"]
     idlePluginToggleProcess.running = true
   }
-  function testDim() {
-    testDimActive = true
-    Quickshell.execDetached(["omarchy-shell", "dim-it.service", "triggerDim"])
+  function toggleBarGrayTest() {
+    if (root.barGrayTestActive) {
+      Quickshell.execDetached(["omarchy-shell", "dim-it.service", "stopBarGrayTest"])
+    } else {
+      Quickshell.execDetached(["omarchy-shell", "dim-it.service", "startBarGrayTest",
+        String(root.blinkClockMode)])
+    }
   }
-  function restore() {
-    testDimActive = false
-    Quickshell.execDetached(["omarchy-shell", "dim-it.service", "triggerActive"])
-  }
+  onBlinkClockModeChanged: if (barGrayTestActive)
+    Quickshell.execDetached(["omarchy-shell", "dim-it.service", "setBarGrayTestMode", String(blinkClockMode)])
   onAnyPopupCardOpenChanged: syncPopupCardState()
   Component.onCompleted: {
     syncPopupCardState()
@@ -122,12 +119,6 @@ BarWidget {
     }
     foregroundSync.running = true
   }
-  function restoreBarForegroundOnWake() {
-    idleCycleActive = false
-    idleElapsedSeconds = 0
-    testDimActive = false
-    syncBarForeground()
-  }
   onIndicatorDimmedChanged: syncBarForeground()
   onBarDimSecondsChanged: syncBarForeground()
   onForegroundModeChanged: if (indicatorDimmed) syncBarForeground()
@@ -136,14 +127,11 @@ BarWidget {
   onEnabledChanged: {
     if (!enabled) {
       idleCycleActive = false
-      idleElapsedSeconds = 0
-      testDimActive = false
+      barGrayTestActive = false
       popupOpen = false
-      Quickshell.execDetached(["omarchy-shell", "dim-it.service", "triggerActive"])
       syncBarForeground()
     }
   }
-  function secondsUntilDim(timeoutSeconds) { return Math.max(0, timeoutSeconds - idleElapsedSeconds) }
   function formatSeconds(seconds) {
     if (seconds < 60) return strings.t("time.seconds").arg(seconds)
     var minutes = Math.floor(seconds / 60)
@@ -156,7 +144,7 @@ BarWidget {
   function clampTimeout(seconds, maximum) {
     return Math.max(0, Math.min(maximum, Math.round(Number(seconds) || 0)))
   }
-  function syncIdleTimerValues() {
+  function syncIdleDelayValues() {
     if (omarchyIdleStatusLoaded && omarchyIdleEnabled && nativeIdleConfigLoaded) {
       screensaverSeconds = nativeScreensaverSeconds
       lockSeconds = nativeLockSeconds
@@ -170,28 +158,30 @@ BarWidget {
     var parsed = null
     try { parsed = JSON.parse(String(raw || "")) } catch (e) { parsed = null }
     if (!parsed || typeof parsed !== "object") return
-    var legacySeconds = typeof parsed.dimSeconds === "number" && parsed.dimSeconds >= 5 && parsed.dimSeconds <= 3600
+    var legacySeconds = typeof parsed.dimSeconds === "number" && parsed.dimSeconds >= 1 && parsed.dimSeconds <= 3600
       ? Math.round(parsed.dimSeconds) : 60
     displayDimSeconds = typeof parsed.displayDimSeconds === "number" && parsed.displayDimSeconds >= 5 && parsed.displayDimSeconds <= 18000
       ? Math.round(parsed.displayDimSeconds) : legacySeconds
-    barDimSeconds = typeof parsed.barDimSeconds === "number" && parsed.barDimSeconds >= 5 && parsed.barDimSeconds <= 18000
+    barDimSeconds = typeof parsed.barDimSeconds === "number" && parsed.barDimSeconds >= 1 && parsed.barDimSeconds <= 18000
       ? Math.round(parsed.barDimSeconds) : legacySeconds
     monitorOffSeconds = typeof parsed.monitorOffSeconds === "number" && parsed.monitorOffSeconds >= 0
       ? clampTimeout(parsed.monitorOffSeconds, 3600) : 0
     if (typeof parsed.dimPercentage === "number" && parsed.dimPercentage >= 1 && parsed.dimPercentage <= 100) dimPercentage = Math.round(parsed.dimPercentage)
     if (typeof parsed.barColorDuringPlayback === "boolean") barColorDuringPlayback = parsed.barColorDuringPlayback
     else if (typeof parsed.playbackTimerEnabled === "boolean") barColorDuringPlayback = parsed.playbackTimerEnabled
-    if (typeof parsed.autoHideBar === "boolean") autoHideBar = parsed.autoHideBar
     if (typeof parsed.screensaverSeconds === "number" && parsed.screensaverSeconds >= 0) {
       dimItScreensaverSeconds = clampTimeout(parsed.screensaverSeconds, 1800)
     }
     dimItLockSettingLoaded = typeof parsed.lockSeconds === "number" && parsed.lockSeconds >= 0
     if (dimItLockSettingLoaded) dimItLockSeconds = clampTimeout(parsed.lockSeconds, 10800)
+    foregroundMode = ["very-dark", "black"].indexOf(parsed.foregroundMode) >= 0
+      ? parsed.foregroundMode : "very-dark"
     if (typeof parsed.blinkClockEnabled === "boolean") blinkClockEnabled = parsed.blinkClockEnabled
-    foregroundMode = parsed.foregroundMode === "black" ? "black" : "very-dark"
+    if (typeof parsed.blinkClockMode === "number" && parsed.blinkClockMode >= 1 && parsed.blinkClockMode <= 15)
+      blinkClockMode = Math.round(parsed.blinkClockMode)
     if (typeof parsed.enabled === "boolean") enabled = parsed.enabled
     settingsDirty = false
-    syncIdleTimerValues()
+    syncIdleDelayValues()
   }
   function applyNativeConfig(raw) {
     if (nativeConfigDirty || !String(raw || "").trim()) return
@@ -204,7 +194,7 @@ BarWidget {
         ? clampTimeout(idle.lock, 10800) : 300
       nativeIdleConfigLoaded = true
       if (!dimItLockSettingLoaded) dimItLockSeconds = nativeLockSeconds
-      syncIdleTimerValues()
+      syncIdleDelayValues()
       saveError = false
     } catch (e) {
       saveError = true
@@ -214,8 +204,8 @@ BarWidget {
     var data = { displayDimSeconds: displayDimSeconds, barDimSeconds: barDimSeconds,
       screensaverSeconds: dimItScreensaverSeconds, lockSeconds: dimItLockSeconds, monitorOffSeconds: monitorOffSeconds,
       dimPercentage: dimPercentage, foregroundMode: foregroundMode,
-      barColorDuringPlayback: barColorDuringPlayback, blinkClockEnabled: blinkClockEnabled,
-      autoHideBar: autoHideBar,
+      blinkClockEnabled: blinkClockEnabled, blinkClockMode: blinkClockMode,
+      barColorDuringPlayback: barColorDuringPlayback,
       enabled: enabled }
     var output = JSON.stringify(data, null, 2) + "\n"
     if (configFile && typeof configFile.setText === "function") configFile.setText(output)
@@ -239,6 +229,36 @@ BarWidget {
   }
   function selectDisplayTimeout(seconds) { displayDimSeconds = seconds; settingsDirty = true }
   function selectBarTimeout(seconds) { barDimSeconds = seconds; settingsDirty = true }
+  function selectBlinkClockMode(mode) {
+    if (mode === 0) {
+      blinkClockEnabled = false
+    } else {
+      blinkClockEnabled = true
+      blinkClockMode = mode
+    }
+    settingsDirty = true
+  }
+  function blinkModeColor(mode, phase) {
+    var theme = root.themeForeground
+    var modes = [
+      ["transparent", "transparent"],
+      ["#000000", theme], ["#404040", theme],
+      ["#000000", "#404040"], ["#000000", "#B0B0B0"],
+      ["#808080", "#404040"], ["#B0B0B0", "#404040"],
+      ["#808080", "#000000"], ["transparent", "#808080"],
+      ["transparent", theme], ["transparent", "#000000"],
+      ["transparent", "#B0B0B0"], ["transparent", "#404040"],
+      ["transparent", "#FFFFFF"], [theme, "#FFFFFF"],
+      ["#808080", "#000000"]
+    ]
+    return mode >= 1 && mode <= 15 ? modes[mode][phase] : "transparent"
+  }
+  function blinkModePattern(mode, phase) {
+    if (mode === 13) return phase === 0 ? "checker" : "rainbow"
+    if (mode === 14) return phase === 0 ? "native" : "rainbow"
+    if (mode === 15) return phase === 0 ? "rainbow" : "rainbow-reverse"
+    return "solid"
+  }
   function selectMonitorOffTimeout(seconds) { monitorOffSeconds = clampTimeout(seconds, 3600); settingsDirty = true }
   function selectScreensaverTimeout(seconds) {
     screensaverSeconds = clampTimeout(seconds, 1800)
@@ -321,12 +341,6 @@ BarWidget {
     onLoaded: root.stayAwake = true
     onLoadFailed: root.stayAwake = false
   }
-  Timer {
-    interval: 1500
-    running: true
-    repeat: true
-    onTriggered: { root.configFile.reload(); stayAwakeFile.reload() }
-  }
   Process {
     id: dimItServiceStatusProcess
     command: ["omarchy-shell", "dim-it.service", "status"]
@@ -337,28 +351,15 @@ BarWidget {
     onExited: function(exitCode) {
       if (exitCode !== 0) {
         root.idleCycleActive = false
-        root.idleElapsedSeconds = 0
         root.idleStatusLoaded = false
       }
     }
   }
-  Timer {
-    interval: 1000
-    running: root.idleCycleActive
-    repeat: true
-    onTriggered: root.idleElapsedSeconds = Math.min(18000, root.idleElapsedSeconds + 1)
-  }
   onStayAwakeChanged: {
-    if (stayAwakeActive) {
-      idleCycleActive = false
-      idleElapsedSeconds = 0
-    }
+    if (stayAwakeActive) idleCycleActive = false
   }
   onOmarchyIdleEnabledChanged: {
-    if (stayAwakeActive) {
-      idleCycleActive = false
-      idleElapsedSeconds = 0
-    }
+    if (stayAwakeActive) idleCycleActive = false
   }
 
   implicitWidth: button.implicitWidth
@@ -373,14 +374,12 @@ BarWidget {
     active: root.indicatorDimmed
     useActiveColor: false
     foreground: root.enabled ? root.themeForeground : Commons.Color.muted
-    tooltipText: (root.omarchyIdleEnabled ? strings.t("tooltip.omarchy_idle")
-      : !root.omarchyIdleStatusLoaded ? strings.t("tooltip.checking_idle")
-      : !root.enabled ? strings.t("tooltip.disabled")
-      : root.stayAwakeActive ? strings.t("tooltip.stay_awake")
-      : root.testDimActive ? strings.t("tooltip.test_dim")
-      : root.isIdle ? strings.t("tooltip.idle")
-      : strings.t("tooltip.after").arg(root.formatSeconds(root.barDimSeconds)))
-      + " · Right-click to disable Dim-It (stay awake)"
+    tooltipText: root.omarchyIdleStatusLoaded && !root.omarchyIdleEnabled
+      ? (root.enabled
+        ? strings.t("tooltip.switch_on").arg(root.barDimSeconds)
+        : strings.t("tooltip.switch_off"))
+      : root.omarchyIdleEnabled ? strings.t("tooltip.omarchy_idle")
+      : strings.t("tooltip.checking_idle")
     onPressed: function(mouseButton) {
       if (mouseButton === Qt.RightButton) {
         if (!root.omarchyIdleStatusLoaded || root.omarchyIdleEnabled) return
@@ -405,27 +404,23 @@ BarWidget {
       if (exitCode !== 0 && !root.omarchyIdleToggleError)
         root.omarchyIdleToggleError = strings.t("panel.idle_toggle_error")
       root.omarchyIdleTogglePending = false
+      Quickshell.execDetached(["omarchy-shell", "dim-it.service", "checkOmarchyIdle"])
     }
   }
 
   IpcHandler {
     target: root.moduleName
     function setServiceStatus(status: string): void { root.applyDimItServiceStatus(status) }
-    function restoreBarForegroundOnWake(): void { root.restoreBarForegroundOnWake() }
     function open(): void { root.broadcast("open") }
     function close(): void { root.broadcast("close") }
     function toggle(): void { root.broadcast("toggle") }
-    function testDim(): void { root.broadcast("testDim") }
-    function restore(): void { root.broadcast("restore") }
     function status(): string {
-      return JSON.stringify({ isIdle: root.isIdle, testDimActive: root.testDimActive,
+      return JSON.stringify({ isIdle: root.isIdle, barGrayTestActive: root.barGrayTestActive,
         foregroundMode: root.foregroundMode, displayDimSeconds: root.displayDimSeconds,
         barDimSeconds: root.barDimSeconds, monitorOffSeconds: root.monitorOffSeconds,
         lockSeconds: root.lockSeconds, screensaverSeconds: root.screensaverSeconds, themeForeground: String(root.themeForeground),
-        blinkClockEnabled: root.blinkClockEnabled,
         barActive: root.bar ? String(root.bar.urgent) : "",
         idleCycleActive: root.idleCycleActive,
-        idleElapsedSeconds: root.idleElapsedSeconds,
         idleStatusLoaded: root.idleStatusLoaded,
         omarchyIdleEnabled: root.omarchyIdleEnabled,
         omarchyIdleStatusLoaded: root.omarchyIdleStatusLoaded })
@@ -441,7 +436,7 @@ BarWidget {
     triggerMode: "click"
     onOpenChanged: {
       if (root.popupOpen !== open) root.popupOpen = open
-      if (!open && root.testDimActive) root.restore()
+      if (!open) Quickshell.execDetached(["omarchy-shell", "dim-it.service", "stopBarGrayTest"])
     }
     contentWidth: popup.fittedContentWidth(Style.space(360))
     contentHeight: popup.fittedContentHeight(contentColumn.implicitHeight)
@@ -474,23 +469,16 @@ BarWidget {
             font.bold: true
           }
           Text {
+            visible: !root.enabled || root.stayAwakeActive
             textFormat: Text.PlainText
             text: !root.enabled ? strings.t("panel.paused")
               : root.stayAwakeActive ? strings.t("panel.stay_awake")
               : strings.t("panel.after_enabled")
-                .arg(root.formatSeconds(root.secondsUntilDim(root.displayDimSeconds)))
-                .arg(root.formatSeconds(root.secondsUntilDim(root.barDimSeconds)))
+                .arg(root.formatTimeout(root.displayDimSeconds))
+                .arg(root.formatTimeout(root.barDimSeconds))
             color: Commons.Color.popups.text
             font.family: root.bar ? root.bar.fontFamily : Style.font.family
             font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
-          }
-          Text {
-            textFormat: Text.PlainText
-            text: "(hint) Disable to stay awake"
-            color: Commons.Color.muted
-            font.family: root.bar ? root.bar.fontFamily : Style.font.family
-            font.pixelSize: Style.font.bodySmall
             wrapMode: Text.WordWrap
           }
         }
@@ -549,62 +537,21 @@ BarWidget {
       RowLayout {
         width: parent.width
         spacing: Style.space(8)
-        Column {
-          Layout.fillWidth: true
-          Layout.alignment: Qt.AlignVCenter
-          spacing: Style.space(1)
-          Text {
-            textFormat: Text.PlainText
-            text: strings.t("panel.auto_hide_bar")
-            color: Commons.Color.popups.text
-            font.family: root.bar ? root.bar.fontFamily : Style.font.family
-            font.pixelSize: Style.font.caption
-            font.bold: true
-          }
-          Text {
-            textFormat: Text.PlainText
-            text: strings.t("panel.auto_hide_bar_hint")
-            color: Commons.Color.muted
-            font.family: root.bar ? root.bar.fontFamily : Style.font.family
-            font.pixelSize: Style.font.caption
-            wrapMode: Text.WordWrap
-          }
-        }
-        ToggleSwitch {
-          checked: root.autoHideBar
-          interactive: true
-          foreground: Commons.Color.popups.text
-          accent: Commons.Color.accent
-          onToggled: { root.autoHideBar = !root.autoHideBar; root.saveConfig() }
-        }
-      }
-
-      PanelSeparator { width: parent.width; foreground: Commons.Color.popups.text }
-
-      TimerSetting {
-        bar: root.bar
-        label: strings.t("panel.bar_timer")
-        displayValue: root.formatTimeout(root.barDimSeconds)
-        value: root.barDimSeconds
-        minimum: 5
-        maximum: 45
-        step: 1
-        onSettingChanged: function(nextValue) { root.selectBarTimeout(nextValue) }
-      }
-
-      Column {
-        width: parent.width
-        spacing: Style.space(3)
-        Text {
-          textFormat: Text.PlainText
-          text: strings.t("panel.foreground")
-          color: Commons.Color.popups.text
-          font.family: root.bar ? root.bar.fontFamily : Style.font.family
-          font.pixelSize: Style.font.caption
-          font.bold: true
+        TimerSetting {
+          bar: root.bar
+          settingWidth: parent.width - barColorButtons.implicitWidth - Style.space(8)
+          label: strings.t("panel.bar_timer")
+          displayValue: root.formatTimeout(root.barDimSeconds)
+          value: root.barDimSeconds
+          minimum: 1
+          maximum: 45
+          step: 1
+          onSettingChanged: function(nextValue) { root.selectBarTimeout(nextValue) }
         }
         Row {
-          spacing: Style.space(7)
+          id: barColorButtons
+          spacing: Style.space(4)
+          Layout.alignment: Qt.AlignVCenter
           Button {
             text: strings.t("panel.dark_gray")
             selected: root.foregroundMode === "very-dark"
@@ -624,52 +571,56 @@ BarWidget {
         }
       }
 
-      Row {
+      Column {
         width: parent.width
-        spacing: Style.space(8)
-
-        Row {
-          width: (parent.width - Style.space(8)) / 2
-          spacing: Style.space(4)
-          Text {
-            width: parent.width - playbackTimerSwitch.width - Style.space(4)
-            textFormat: Text.PlainText
-            text: strings.t("panel.bar_playback")
-            color: Commons.Color.popups.text
-            font.family: root.bar ? root.bar.fontFamily : Style.font.family
-            font.pixelSize: Style.font.caption
-            font.bold: true
-            wrapMode: Text.WordWrap
-            anchors.verticalCenter: parent.verticalCenter
-          }
-          ToggleSwitch {
-            id: playbackTimerSwitch
-            checked: root.barColorDuringPlayback
-            anchors.verticalCenter: parent.verticalCenter
-            onToggled: { root.barColorDuringPlayback = !root.barColorDuringPlayback; root.settingsDirty = true }
+        spacing: Style.space(3)
+        Text {
+          textFormat: Text.PlainText
+          text: strings.t("panel.blink_clock")
+          color: Commons.Color.popups.text
+          font.family: root.bar ? root.bar.fontFamily : Style.font.family
+          font.pixelSize: Style.font.caption
+          font.bold: true
+        }
+        GridLayout {
+          width: parent.width
+          columns: 8
+          rowSpacing: Style.space(3)
+          columnSpacing: Style.space(3)
+          Repeater {
+            model: 16
+            delegate: BlinkModeSwatch {
+              required property int index
+              Layout.alignment: Qt.AlignLeft
+              mode: index
+              selected: index === 0 ? !root.blinkClockEnabled
+                : root.blinkClockEnabled && root.blinkClockMode === index
+              firstColor: root.blinkModeColor(index, 0)
+              secondColor: root.blinkModeColor(index, 1)
+              firstPattern: root.blinkModePattern(index, 0)
+              secondPattern: root.blinkModePattern(index, 1)
+              tooltipText: index === 0 ? strings.t("panel.clock_mode_off")
+                : strings.t("panel.mode").arg(index).arg(strings.t("panel.clock_mode_" + index))
+              onClicked: root.selectBlinkClockMode(index)
+            }
           }
         }
+      }
 
-        Row {
-          width: (parent.width - Style.space(8)) / 2
-          spacing: Style.space(4)
-          Text {
-            width: parent.width - blinkClockSwitch.width - Style.space(4)
-            textFormat: Text.PlainText
-            text: strings.t("panel.blink_clock")
-            color: Commons.Color.popups.text
-            font.family: root.bar ? root.bar.fontFamily : Style.font.family
-            font.pixelSize: Style.font.caption
-            font.bold: true
-            wrapMode: Text.WordWrap
-            anchors.verticalCenter: parent.verticalCenter
-          }
-          ToggleSwitch {
-            id: blinkClockSwitch
-            checked: root.blinkClockEnabled
-            anchors.verticalCenter: parent.verticalCenter
-            onToggled: { root.blinkClockEnabled = !root.blinkClockEnabled; root.settingsDirty = true }
-          }
+      RowLayout {
+        width: parent.width
+        Text {
+          Layout.fillWidth: true
+          textFormat: Text.PlainText
+          text: strings.t("panel.bar_playback")
+          color: Commons.Color.popups.text
+          font.family: root.bar ? root.bar.fontFamily : Style.font.family
+          font.pixelSize: Style.font.caption
+          font.bold: true
+        }
+        ToggleSwitch {
+          checked: root.barColorDuringPlayback
+          onToggled: { root.barColorDuringPlayback = !root.barColorDuringPlayback; root.settingsDirty = true }
         }
       }
 
@@ -775,24 +726,14 @@ BarWidget {
           onClicked: root.restartShell()
         }
         Button {
-          iconText: "󰐊"
-          tooltipText: strings.t("panel.test")
+          iconText: root.barGrayTestActive ? "󰓛" : "󰐊"
+          tooltipText: strings.t(root.barGrayTestActive ? "panel.stop_preview" : "panel.test")
           Layout.minimumWidth: Style.space(34)
           Layout.preferredWidth: Style.space(34)
           Layout.maximumWidth: Style.space(34)
           bordered: true
           foreground: Commons.Color.popups.text
-          onClicked: root.testDim()
-        }
-        Button {
-          iconText: "󰓛"
-          tooltipText: strings.t("panel.restore")
-          Layout.minimumWidth: Style.space(34)
-          Layout.preferredWidth: Style.space(34)
-          Layout.maximumWidth: Style.space(34)
-          bordered: true
-          foreground: Commons.Color.popups.text
-          onClicked: root.restore()
+          onClicked: root.toggleBarGrayTest()
         }
         Item { Layout.fillWidth: true }
         Button {
@@ -810,8 +751,6 @@ BarWidget {
   }
 
   Component.onDestruction: {
-    if (root.testDimActive)
-      Quickshell.execDetached(["omarchy-shell", "dim-it.service", "triggerActive"])
     Quickshell.execDetached(["python3", root.foregroundScript, "restore"])
   }
 }

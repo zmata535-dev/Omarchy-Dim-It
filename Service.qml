@@ -4,7 +4,6 @@ import Quickshell.Io
 import Quickshell.Services.Mpris
 import Quickshell.Hyprland
 import Quickshell.Wayland
-import qs.Commons
 
 Item {
   id: root
@@ -14,137 +13,57 @@ Item {
   readonly property string configPath: home + "/.config/omarchy/dim-it.json"
   readonly property string barForegroundScript: home + "/.config/omarchy/plugins/io.github.zmata535-dev.dim-it-omarchy/bar-foreground.py"
   readonly property string stayAwakePath: home + "/.local/state/omarchy/indicators/stay-awake"
-  readonly property string togglePath: home + "/.local/state/omarchy/toggles"
-
-  property bool barHidden: false
-  property bool autoHideBar: true
   property bool popupCardOpen: false
-  property string barPosition: "top"
-  property double lastInsideBarAt: 0
-  readonly property int barRevealEdgeSize: 4
-  readonly property int barCornerClearance: 12
-  readonly property int barHideDelayMs: 900
-  readonly property int barPointerDepth:
-    (root.barPosition === "left" || root.barPosition === "right"
-      ? Style.bar.sizeVertical : Style.bar.sizeHorizontal) + 4
-
   property int displayDimSeconds: 60
   property int barDimSeconds: 60
+  property string foregroundMode: "very-dark"
+  property bool blinkClockEnabled: false
+  property int blinkClockMode: 7
+  property bool clockBlinkOwned: false
+  property int pendingClockBlinkMode: -1
+  property int clockBlinkCommandMode: -1
+  property bool barGrayTestActive: false
+  property int barGrayTestMode: -1
   property int screensaverSeconds: 150
   property int monitorOffSeconds: 0
   property int lockSeconds: 300
   property bool actionIdle: false
-  property double actionIdleSinceMs: 0
-  property int actionIdleElapsedSeconds: 0
-  property int actionIdleMonitorTimeoutSeconds: 0
-  property bool barPlaybackIdle: false
-  property double barPlaybackIdleSinceMs: 0
-  property int barPlaybackElapsedSeconds: 0
-  property int playbackIdleMonitorTimeoutSeconds: 0
   property bool screensaverStartedThisCycle: false
-  property bool screensaverLaunchPending: false
   property var screensaverWindows: ({})
   property int screensaverWindowCount: 0
   property int dimPercentage: 25
   property bool enabled: true
   property bool barColorDuringPlayback: false
-  property bool blinkClockEnabled: true
-  // The active idle-action timer owns this phase and pushes it to the clock.
-  property int clockBlinkPhase: 0
-  property double clockStatusRevision: 0
   property double barWidgetStatusRevision: 0
   property bool stayAwake: false
   property int savedBrightness: 0
+  property int queuedBrightnessPercent: -1
   property bool isDimmed: false
-  property bool manualTest: false
   property bool monitorWasTurnedOff: false
   property bool lockStartedThisCycle: false
   property bool omarchyIdleEnabled: false
   property bool omarchyIdleStatusLoaded: false
+  property bool restartingIdleMonitors: false
 
-  function setBarHidden(hidden) {
-    if (hidden && root.popupCardOpen) {
-      root.lastInsideBarAt = Date.now()
-      return
-    }
-    if (root.barHidden === hidden) return
-    root.barHidden = hidden
-    if (!hidden) root.lastInsideBarAt = Date.now()
-    Quickshell.execDetached(["omarchy", "toggle", "bar", hidden ? "on" : "off"])
+  function restartIdleMonitors() {
+    if (root.restartingIdleMonitors) return
+    root.restartingIdleMonitors = true
+    Qt.callLater(function() {
+      root.restartingIdleMonitors = false
+      if (actionIdleMonitor.enabled && actionIdleMonitor.isIdle && !root.actionIdle)
+        root.beginActionIdle()
+      else if (actionIdleMonitor.enabled && !actionIdleMonitor.isIdle && root.actionIdle)
+        root.handleActionMonitorActive()
+      root.notifyBarGrayState()
+    })
   }
 
   function setPopupCardOpen(open) {
     root.popupCardOpen = open === true
     if (root.popupCardOpen) {
-      root.clockBlinkPhase = 0
-      root.lastInsideBarAt = Date.now()
-      if (root.barHidden) root.setBarHidden(false)
+      root.checkOmarchyIdleStatus()
     }
     root.notifyBarWidgetStatus()
-    root.notifyClockStatus()
-  }
-
-  function readBarPosition(raw) {
-    try {
-      var config = JSON.parse(String(raw || ""))
-      var position = config && config.bar ? String(config.bar.position || "top") : "top"
-      root.barPosition = ["top", "bottom", "left", "right"].indexOf(position) >= 0 ? position : "top"
-    } catch (e) {
-      root.barPosition = "top"
-    }
-  }
-
-  function pointerIsInBar(raw) {
-    var match = String(raw || "").trim().match(/^(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)$/)
-    if (!match) return null
-    var x = Number(match[1])
-    var y = Number(match[2])
-    if (!isFinite(x) || !isFinite(y)) return null
-
-    var monitorModel = Hyprland.monitors
-    var monitors = monitorModel ? monitorModel.values : []
-    var usableMonitors = 0
-    for (var i = 0; i < monitors.length; i++) {
-      var monitor = monitors[i]
-      if (!monitor) continue
-      var left = Number(monitor.x)
-      var top = Number(monitor.y)
-      var width = Number(monitor.width)
-      var height = Number(monitor.height)
-      if (![left, top, width, height].every(isFinite) || width <= 0 || height <= 0) continue
-      usableMonitors++
-      var right = left + width
-      var bottom = top + height
-      var within = false
-      if (root.barPosition === "top")
-        within = x >= left && x < right && y >= top && y < top + root.barPointerDepth
-      else if (root.barPosition === "bottom")
-        within = x >= left && x < right && y <= bottom && y > bottom - root.barPointerDepth
-      else if (root.barPosition === "left")
-        within = y >= top && y < bottom && x >= left && x < left + root.barPointerDepth
-      else
-        within = y >= top && y < bottom && x <= right && x > right - root.barPointerDepth
-      if (within) return true
-    }
-    return usableMonitors > 0 ? false : null
-  }
-
-  function handleBarCursor(raw) {
-    if (!root.autoHideBar || root.barHidden) return
-    var now = Date.now()
-    if (root.popupCardOpen) {
-      root.lastInsideBarAt = now
-      return
-    }
-    var pointerInBar = root.pointerIsInBar(raw)
-    if (pointerInBar === null) return
-    if (pointerInBar) {
-      root.lastInsideBarAt = now
-    } else if (root.lastInsideBarAt === 0) {
-      root.lastInsideBarAt = now
-    } else if (now - root.lastInsideBarAt >= root.barHideDelayMs) {
-      root.setBarHidden(true)
-    }
   }
 
   readonly property bool stayAwakeActive: stayAwake && omarchyIdleEnabled
@@ -165,10 +84,34 @@ Item {
     return false
   }
   readonly property bool barPlaybackOverrideActive: root.barColorDuringPlayback && root.playbackActive && root.monitorShouldBeActive
-  property bool barPlaybackMonitorWasIdle: false
+  readonly property bool barPlaybackIdle: playbackIdleMonitor.isIdle
   // Keep bar text and indicators readable while any bar popup is open.
-  readonly property bool barGrayActive: !root.popupCardOpen && (root.barPlaybackIdle
-    || (root.actionIdle && root.actionIdleElapsedSeconds >= root.barDimSeconds))
+  readonly property bool barGrayActive: root.barGrayTestActive || (!root.popupCardOpen
+    && (root.barPlaybackIdle || barColorIdleMonitor.isIdle))
+
+  function startBarGrayTest(mode) {
+    if (!root.monitorShouldBeActive || root.barGrayTestActive) return
+    var selectedMode = Math.round(Number(mode))
+    root.barGrayTestMode = selectedMode >= 1 && selectedMode <= 15
+      ? selectedMode : root.blinkClockMode
+    root.barGrayTestActive = true
+    root.notifyBarWidgetStatus()
+  }
+
+  function stopBarGrayTest() {
+    if (!root.barGrayTestActive) return
+    root.barGrayTestActive = false
+    root.barGrayTestMode = -1
+    root.notifyBarWidgetStatus()
+  }
+
+  function setBarGrayTestMode(mode) {
+    var selectedMode = Math.round(Number(mode))
+    if (!root.barGrayTestActive || selectedMode < 1 || selectedMode > 15
+        || selectedMode === root.barGrayTestMode) return
+    root.barGrayTestMode = selectedMode
+    root.notifyBarGrayState()
+  }
 
   function applyConfig(raw) {
     var parsed = null
@@ -179,10 +122,16 @@ Item {
       ? Math.round(parsed.displayDimSeconds)
       : typeof parsed.dimSeconds === "number" && parsed.dimSeconds >= 5 && parsed.dimSeconds <= 3600
         ? Math.round(parsed.dimSeconds) : 60
-    barDimSeconds = typeof parsed.barDimSeconds === "number" && parsed.barDimSeconds >= 5 && parsed.barDimSeconds <= 18000
+    barDimSeconds = typeof parsed.barDimSeconds === "number" && parsed.barDimSeconds >= 1 && parsed.barDimSeconds <= 18000
       ? Math.round(parsed.barDimSeconds)
-      : typeof parsed.dimSeconds === "number" && parsed.dimSeconds >= 5 && parsed.dimSeconds <= 3600
+      : typeof parsed.dimSeconds === "number" && parsed.dimSeconds >= 1 && parsed.dimSeconds <= 3600
         ? Math.round(parsed.dimSeconds) : 60
+    if (typeof parsed.foregroundMode === "string")
+      foregroundMode = ["very-dark", "black"].indexOf(parsed.foregroundMode) >= 0
+        ? parsed.foregroundMode : "very-dark"
+    if (typeof parsed.blinkClockEnabled === "boolean") blinkClockEnabled = parsed.blinkClockEnabled
+    if (typeof parsed.blinkClockMode === "number" && parsed.blinkClockMode >= 1 && parsed.blinkClockMode <= 15)
+      blinkClockMode = Math.round(parsed.blinkClockMode)
     screensaverSeconds = typeof parsed.screensaverSeconds === "number" && parsed.screensaverSeconds >= 0
       ? Math.round(parsed.screensaverSeconds) : screensaverSeconds
     screensaverSeconds = Math.min(1800, screensaverSeconds)
@@ -195,26 +144,12 @@ Item {
     if (typeof parsed.enabled === "boolean") enabled = parsed.enabled
     if (typeof parsed.barColorDuringPlayback === "boolean") barColorDuringPlayback = parsed.barColorDuringPlayback
     else if (typeof parsed.playbackTimerEnabled === "boolean") barColorDuringPlayback = parsed.playbackTimerEnabled
-    if (typeof parsed.autoHideBar === "boolean") {
-      autoHideBar = parsed.autoHideBar
-      if (!autoHideBar && root.barHidden) root.setBarHidden(false)
+    if (root.isDimmed && root.savedBrightness > 0 && dimPercentage !== previousDimPercentage) {
+      var target = Math.max(1, Math.round(root.savedBrightness * root.dimPercentage / 100))
+      root.setDisplayBrightness(target)
     }
-    if (typeof parsed.blinkClockEnabled === "boolean") blinkClockEnabled = parsed.blinkClockEnabled
-
-    if (root.actionIdle) {
-      if (root.isDimmed && !root.manualTest && root.actionIdleElapsedSeconds < root.displayDimSeconds) {
-        root.handleActive()
-      } else if (root.isDimmed && root.savedBrightness > 0 && dimPercentage !== previousDimPercentage) {
-        var target = Math.max(1, Math.round(root.savedBrightness * root.dimPercentage / 100))
-        Quickshell.execDetached(["omarchy-brightness-display", "--no-osd", target + "%"])
-      }
-      if (root.monitorWasTurnedOff
-          && (root.monitorOffSeconds <= 0 || root.actionIdleElapsedSeconds < root.monitorOffSeconds)) {
-        root.monitorWasTurnedOff = false
-        Quickshell.execDetached(["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "enable" })'])
-      }
-      root.applyIdleActions()
-    }
+    if (root.isDimmed && displayDimSeconds <= 0) root.handleActive()
+    if (root.monitorWasTurnedOff && monitorOffSeconds <= 0) root.restoreMonitor()
   }
 
   property FileView configFile: FileView {
@@ -222,7 +157,10 @@ Item {
     watchChanges: true
     printErrors: false
     onFileChanged: reload()
-    onLoaded: root.applyConfig(text())
+    onLoaded: {
+      root.applyConfig(text())
+      root.restartIdleMonitors()
+    }
   }
 
   FileView {
@@ -252,6 +190,10 @@ Item {
     omarchyIdleStatusLoaded = false
   }
 
+  function checkOmarchyIdleStatus() {
+    if (!pluginStatusProcess.running) pluginStatusProcess.running = true
+  }
+
   Process {
     id: pluginStatusProcess
     command: ["omarchy-shell", "shell", "listPlugins"]
@@ -264,33 +206,27 @@ Item {
     }
   }
 
-  Timer {
-    interval: 2000
-    running: true
-    repeat: true
-    onTriggered: if (!pluginStatusProcess.running) pluginStatusProcess.running = true
-  }
-
-  Timer {
-    interval: 2000
-    running: true
-    repeat: true
-    onTriggered: stayAwakeFile.reload()
-  }
-
-  function handleDimIdle(isManual) {
-    if (!root.enabled || (root.stayAwakeActive && !isManual) || root.isDimmed) return
-    root.manualTest = !!isManual
+  function handleDimIdle() {
+    if (!root.enabled || root.stayAwakeActive || root.isDimmed) return
     readBrightness.running = true
   }
 
   function handleActive() {
-    root.manualTest = false
     if (!root.isDimmed || root.savedBrightness <= 0) return
     var restoreValue = root.savedBrightness
     root.isDimmed = false
     root.savedBrightness = 0
-    Quickshell.execDetached(["omarchy-brightness-display", "--no-osd", restoreValue + "%"])
+    root.setDisplayBrightness(restoreValue)
+  }
+
+  function setDisplayBrightness(percent) {
+    var value = Math.max(1, Math.round(Number(percent) || 0))
+    if (displayBrightnessProcess.running) {
+      root.queuedBrightnessPercent = value
+      return
+    }
+    displayBrightnessProcess.command = ["omarchy-brightness-display", "--no-osd", value + "%"]
+    displayBrightnessProcess.running = true
   }
 
   function resetScreensaverWindows() {
@@ -301,61 +237,37 @@ Item {
   function beginActionIdle() {
     if (root.actionIdle || root.firstActionTimeoutSeconds <= 0) return
     root.actionIdle = true
-    root.actionIdleSinceMs = Date.now() - root.firstActionTimeoutSeconds * 1000
-    root.actionIdleElapsedSeconds = root.firstActionTimeoutSeconds
     root.screensaverStartedThisCycle = false
-    root.screensaverLaunchPending = false
     root.monitorWasTurnedOff = false
     root.lockStartedThisCycle = false
     root.resetScreensaverWindows()
-    root.applyIdleActions()
   }
 
   function endActionIdle(reason) {
-    var hadActionState = root.actionIdle || root.screensaverStartedThisCycle || root.screensaverLaunchPending
+    var hadActionState = root.actionIdle || root.screensaverStartedThisCycle
     root.actionIdle = false
-    root.actionIdleSinceMs = 0
-    root.actionIdleElapsedSeconds = 0
     root.screensaverStartedThisCycle = false
-    root.screensaverLaunchPending = false
     root.lockStartedThisCycle = false
-    screensaverLaunchTimer.stop()
-    screensaverLaunchGraceTimer.stop()
     root.resetScreensaverWindows()
     if (hadActionState) root.handleActive()
-    if (root.monitorWasTurnedOff) {
-      root.monitorWasTurnedOff = false
-      Quickshell.execDetached(["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "enable" })'])
-    }
+    root.restoreMonitor()
+    // Idle monitors can report activity in different orders, so publish the
+    // restored state directly as well as through the bar-color state change.
+    if (reason === "activity" || reason === "screensaver-dismissed")
+      root.notifyWakeStatus()
   }
 
   function handleActionMonitorActive() {
     if (!root.actionIdle) return
-    if (root.screensaverStartedThisCycle
-        && (root.screensaverWindowCount > 0 || screensaverLaunchGraceTimer.running)) return
+    if (root.screensaverStartedThisCycle && root.screensaverWindowCount > 0) return
     root.endActionIdle("activity")
   }
 
-  // Match Omarchy's native idle service: a changed timeout needs a short
-  // disable/re-enable pulse so the Wayland idle notification is rebound.
-  function retimeActionIdleMonitor() {
-    var timeout = Math.max(0, root.firstActionTimeoutSeconds)
-    if (actionIdleMonitor.isIdle || root.actionIdleMonitorTimeoutSeconds === timeout) return
-    if (root.monitorShouldBeActive && root.actionIdleMonitorTimeoutSeconds > 0)
-      actionIdleMonitorRearmTimer.restart()
-    root.actionIdleMonitorTimeoutSeconds = timeout
+  function restoreMonitor() {
+    if (!root.monitorWasTurnedOff) return
+    root.monitorWasTurnedOff = false
+    Quickshell.execDetached(["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "enable" })'])
   }
-
-  function retimePlaybackIdleMonitor() {
-    var timeout = Math.max(0, root.barDimSeconds)
-    if (playbackIdleMonitor.isIdle || root.playbackIdleMonitorTimeoutSeconds === timeout) return
-    if (root.barPlaybackOverrideActive && root.playbackIdleMonitorTimeoutSeconds > 0)
-      playbackIdleMonitorRearmTimer.restart()
-    root.playbackIdleMonitorTimeoutSeconds = timeout
-  }
-
-  onFirstActionTimeoutSecondsChanged: retimeActionIdleMonitor()
-  onBarDimSecondsChanged: retimePlaybackIdleMonitor()
 
   function setScreensaverWindow(address, visible) {
     var key = String(address || "")
@@ -383,9 +295,6 @@ Item {
     if (name === "openwindow" && String(parts[2] || "") === "org.omarchy.screensaver") {
       root.setScreensaverWindow(String(parts[0] || ""), true)
       root.screensaverStartedThisCycle = true
-      root.screensaverLaunchPending = false
-      screensaverLaunchTimer.stop()
-      screensaverLaunchGraceTimer.stop()
     } else if (name === "closewindow") {
       var address = String(parts[0] || "")
       if (root.screensaverWindows[address]) {
@@ -397,166 +306,111 @@ Item {
   }
 
   function restoreIdleEffects() {
+    root.stopBarGrayTest()
     root.endActionIdle("disabled")
-    root.barPlaybackMonitorWasIdle = false
-    root.barPlaybackIdle = false
-    root.barPlaybackIdleSinceMs = 0
-    root.barPlaybackElapsedSeconds = 0
     root.handleActive()
-    if (root.monitorWasTurnedOff) {
-      root.monitorWasTurnedOff = false
-      Quickshell.execDetached(["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "enable" })'])
-    }
-  }
-
-  function applyIdleActions() {
-    if (!root.actionIdle || !root.monitorShouldBeActive) return
-    if (!root.isDimmed && root.displayDimSeconds > 0 && root.actionIdleElapsedSeconds >= root.displayDimSeconds)
-      root.handleDimIdle(false)
-    if (!root.omarchyIdleEnabled && root.screensaverSeconds > 0
-        && root.actionIdleElapsedSeconds >= root.screensaverSeconds
-        && !root.screensaverStartedThisCycle && !root.screensaverLaunchPending) {
-      root.screensaverLaunchPending = true
-      screensaverLaunchGraceTimer.restart()
-      screensaverLaunchTimer.restart()
-    }
-    if (!root.omarchyIdleEnabled && root.lockSeconds > 0
-        && root.actionIdleElapsedSeconds >= root.lockSeconds
-        && !root.lockStartedThisCycle) {
-      root.lockStartedThisCycle = true
-      root.screensaverStartedThisCycle = false
-      root.screensaverLaunchPending = false
-      screensaverLaunchTimer.stop()
-      screensaverLaunchGraceTimer.stop()
-      lockStatusProcess.command = ["omarchy-shell", "lock", "isLocked"]
-      lockStatusProcess.running = true
-    }
-    if (!root.monitorWasTurnedOff && root.monitorOffSeconds > 0 && root.actionIdleElapsedSeconds >= root.monitorOffSeconds) {
-      root.monitorWasTurnedOff = true
-      Quickshell.execDetached(["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "disable" })'])
-    }
-  }
-
-  function updatePlaybackIdle(isIdle) {
-    if (!root.barPlaybackOverrideActive) return
-    if (isIdle) {
-      root.barPlaybackMonitorWasIdle = true
-      if (!root.barPlaybackIdle) {
-        root.barPlaybackIdleSinceMs = Date.now() - root.barDimSeconds * 1000
-        root.barPlaybackIdle = true
-      }
-      root.barPlaybackElapsedSeconds = Math.max(0, Math.floor((Date.now() - root.barPlaybackIdleSinceMs) / 1000))
-    } else if (root.barPlaybackMonitorWasIdle) {
-      root.barPlaybackMonitorWasIdle = false
-      root.barPlaybackIdle = false
-      root.barPlaybackIdleSinceMs = 0
-      root.barPlaybackElapsedSeconds = 0
-    }
-  }
-
-  onBarPlaybackOverrideActiveChanged: {
-    root.retimePlaybackIdleMonitor()
-    if (!barPlaybackOverrideActive && barPlaybackMonitorWasIdle) {
-      barPlaybackMonitorWasIdle = false
-      barPlaybackIdle = false
-      barPlaybackIdleSinceMs = 0
-      barPlaybackElapsedSeconds = 0
-    }
   }
 
   onOmarchyIdleEnabledChanged: {
-    if (omarchyIdleEnabled) {
-      screensaverLaunchTimer.stop()
-      screensaverLaunchGraceTimer.stop()
-      screensaverLaunchPending = false
-    }
-    if (actionIdle) applyIdleActions()
+    if (omarchyIdleEnabled) root.screensaverStartedThisCycle = false
+  }
+
+  function launchScreensaver() {
+    if (!root.monitorShouldBeActive || root.omarchyIdleEnabled || root.screensaverStartedThisCycle
+        || root.lockStartedThisCycle
+        || (root.lockSeconds > 0 && root.lockSeconds <= root.screensaverSeconds)) return
+    root.screensaverStartedThisCycle = true
+    Quickshell.execDetached(["omarchy-launch-screensaver"])
+  }
+
+  function startMonitorOff() {
+    if (!root.monitorShouldBeActive || root.monitorWasTurnedOff) return
+    root.monitorWasTurnedOff = true
+    Quickshell.execDetached(["hyprctl", "dispatch", 'hl.dsp.dpms({ action = "disable" })'])
+  }
+
+  function startLock() {
+    if (!root.monitorShouldBeActive || root.omarchyIdleEnabled || root.lockStartedThisCycle) return
+    root.lockStartedThisCycle = true
+    root.screensaverStartedThisCycle = false
+    lockStatusProcess.command = ["omarchy-shell", "lock", "isLocked"]
+    lockStatusProcess.running = true
+  }
+
+  function startDisplayDim() {
+    if (!root.monitorShouldBeActive || root.displayDimSeconds <= 0 || root.isDimmed) return
+    root.handleDimIdle()
   }
 
   IdleMonitor {
     id: actionIdleMonitor
-    enabled: root.monitorShouldBeActive && root.firstActionTimeoutSeconds > 0
-      && root.actionIdleMonitorTimeoutSeconds > 0 && !actionIdleMonitorRearmTimer.running
-    timeout: root.actionIdleMonitorTimeoutSeconds
+    enabled: root.monitorShouldBeActive && !root.restartingIdleMonitors
+      && root.firstActionTimeoutSeconds > 0
+    timeout: root.firstActionTimeoutSeconds
     respectInhibitors: true
     onIsIdleChanged: {
+      if (root.restartingIdleMonitors) return
       if (isIdle) root.beginActionIdle()
-      else {
-        root.handleActionMonitorActive()
-        root.retimeActionIdleMonitor()
-      }
+      else root.handleActionMonitorActive()
     }
-    Component.onCompleted: if (isIdle) root.beginActionIdle()
+    Component.onCompleted: if (isIdle && !root.restartingIdleMonitors) root.beginActionIdle()
   }
 
-  Timer {
-    id: actionIdleMonitorRearmTimer
-    interval: 150
-    repeat: false
+  IdleMonitor {
+    id: barColorIdleMonitor
+    enabled: root.monitorShouldBeActive && !root.restartingIdleMonitors
+      && root.barDimSeconds > 0
+    timeout: root.barDimSeconds
+    respectInhibitors: true
+  }
+
+  IdleMonitor {
+    id: displayDimMonitor
+    enabled: root.monitorShouldBeActive && !root.restartingIdleMonitors
+      && root.displayDimSeconds > 0
+    timeout: root.displayDimSeconds
+    respectInhibitors: true
+    onIsIdleChanged: if (isIdle && !root.restartingIdleMonitors) root.startDisplayDim()
+    Component.onCompleted: if (isIdle && !root.restartingIdleMonitors) root.startDisplayDim()
+  }
+
+  IdleMonitor {
+    id: screensaverIdleMonitor
+    enabled: root.monitorShouldBeActive && !root.restartingIdleMonitors && !root.omarchyIdleEnabled
+      && root.screensaverSeconds > 0
+    timeout: root.screensaverSeconds
+    respectInhibitors: true
+    onIsIdleChanged: if (isIdle && !root.restartingIdleMonitors) root.launchScreensaver()
+    Component.onCompleted: if (isIdle && !root.restartingIdleMonitors) root.launchScreensaver()
+  }
+
+  IdleMonitor {
+    id: monitorOffIdleMonitor
+    enabled: root.monitorShouldBeActive && !root.restartingIdleMonitors
+      && root.monitorOffSeconds > 0
+    timeout: root.monitorOffSeconds
+    respectInhibitors: true
+    onIsIdleChanged: if (isIdle && !root.restartingIdleMonitors) root.startMonitorOff()
+    Component.onCompleted: if (isIdle && !root.restartingIdleMonitors) root.startMonitorOff()
+  }
+
+  IdleMonitor {
+    id: lockIdleMonitor
+    enabled: root.monitorShouldBeActive && !root.restartingIdleMonitors && !root.omarchyIdleEnabled
+      && root.lockSeconds > 0
+    timeout: root.lockSeconds
+    respectInhibitors: true
+    onIsIdleChanged: if (isIdle && !root.restartingIdleMonitors) root.startLock()
+    Component.onCompleted: if (isIdle && !root.restartingIdleMonitors) root.startLock()
   }
 
   IdleMonitor {
     id: playbackIdleMonitor
-    enabled: root.barPlaybackOverrideActive && root.barDimSeconds > 0
-      && root.playbackIdleMonitorTimeoutSeconds > 0 && !playbackIdleMonitorRearmTimer.running
-    timeout: root.playbackIdleMonitorTimeoutSeconds
+    enabled: root.barPlaybackOverrideActive && !root.restartingIdleMonitors
+      && root.barDimSeconds > 0
+    timeout: root.barDimSeconds
     respectInhibitors: false
-    onIsIdleChanged: {
-      root.updatePlaybackIdle(isIdle)
-      if (!isIdle) root.retimePlaybackIdleMonitor()
-    }
-    Component.onCompleted: if (isIdle) root.updatePlaybackIdle(true)
-  }
-
-  Timer {
-    id: playbackIdleMonitorRearmTimer
-    interval: 150
-    repeat: false
-  }
-
-  Timer {
-    interval: 1000
-    running: root.actionIdle || (root.barPlaybackOverrideActive && root.barPlaybackMonitorWasIdle) || root.manualTest
-    repeat: true
-    onTriggered: {
-      var blinkWasActive = root.barGrayActive || root.manualTest
-      if (root.actionIdle) {
-        root.actionIdleElapsedSeconds = Math.max(0,
-          Math.floor((Date.now() - root.actionIdleSinceMs) / 1000))
-        root.applyIdleActions()
-      }
-      if (root.barPlaybackOverrideActive)
-        root.updatePlaybackIdle(playbackIdleMonitor.isIdle)
-      if (root.blinkClockEnabled && !root.popupCardOpen && blinkWasActive) {
-        root.clockBlinkPhase = (root.clockBlinkPhase + 1) % 2
-        // Clock phase follows this same tick as the bar-gray elapsed time.
-        root.notifyClockStatus()
-      }
-    }
-  }
-
-  Timer {
-    id: screensaverLaunchTimer
-    interval: 1200
-    repeat: false
-    onTriggered: {
-      if (!root.actionIdle || !root.screensaverLaunchPending) return
-      root.screensaverStartedThisCycle = true
-      root.screensaverLaunchPending = false
-      Quickshell.execDetached(["omarchy-launch-screensaver"])
-    }
-  }
-
-  Timer {
-    id: screensaverLaunchGraceTimer
-    interval: 3000
-    repeat: false
-    onTriggered: {
-      if (!root.screensaverWindowCount && !actionIdleMonitor.isIdle)
-        root.endActionIdle("screensaver-not-running")
-      else if (!root.screensaverWindowCount)
-        root.screensaverStartedThisCycle = false
-    }
+    Component.onCompleted: if (isIdle && root.barPlaybackOverrideActive) root.notifyBarWidgetStatus()
   }
 
   Connections {
@@ -571,18 +425,25 @@ Item {
       waitForEnd: true
       onStreamFinished: {
         var current = parseInt(String(text || "").trim(), 10)
-        if (isNaN(current) || current <= 1) {
-          root.manualTest = false
-          return
-        }
-        if (!root.isIdle && !root.manualTest) {
-          root.manualTest = false
-          return
-        }
+        if (isNaN(current) || current <= 1 || !root.isIdle) return
         root.savedBrightness = current
         root.isDimmed = true
         var target = Math.max(1, Math.round(current * root.dimPercentage / 100))
-        Quickshell.execDetached(["omarchy-brightness-display", "--no-osd", target + "%"])
+        root.setDisplayBrightness(target)
+      }
+    }
+  }
+
+  Process {
+    id: displayBrightnessProcess
+    command: []
+    onExited: function(exitCode) {
+      if (exitCode !== 0)
+        console.warn("Dim-It: display brightness command failed with exit code " + exitCode)
+      if (root.queuedBrightnessPercent >= 0) {
+        var nextValue = root.queuedBrightnessPercent
+        root.queuedBrightnessPercent = -1
+        root.setDisplayBrightness(nextValue)
       }
     }
   }
@@ -594,6 +455,7 @@ Item {
       waitForEnd: true
       onStreamFinished: {
         if (String(text || "").trim() === "true") return
+        if (!root.monitorShouldBeActive || !root.actionIdle || !root.lockStartedThisCycle) return
         lockProcess.command = ["omarchy-system-lock"]
         lockProcess.running = true
       }
@@ -612,7 +474,6 @@ Item {
 
   onMonitorShouldBeActiveChanged: {
     if (!monitorShouldBeActive) root.restoreIdleEffects()
-    else root.retimeActionIdleMonitor()
   }
 
   function notifyScreenDimState() {
@@ -625,35 +486,70 @@ Item {
   }
 
   function notifyBarGrayState() {
+    var desiredMode = root.barGrayTestActive ? root.barGrayTestMode
+      : root.barGrayActive && root.blinkClockEnabled ? root.blinkClockMode : 0
+    if (clockBlinkProcess.running) {
+      root.pendingClockBlinkMode = desiredMode
+      return
+    }
+    if (desiredMode > 0 || root.clockBlinkOwned) {
+      root.startClockBlinkCommand(desiredMode)
+      return
+    }
+    root.publishBarGrayState()
+  }
+
+  function startClockBlinkCommand(mode) {
+    root.clockBlinkCommandMode = mode
+    clockBlinkProcess.command = ["omarchy-shell", "zm.clock", "setBlinkMode", String(mode)]
+    clockBlinkProcess.running = true
+  }
+
+  function publishBarGrayState() {
     var targets = ["omarchy-col-switcher", "columncontrol", "omarchy-qmenu", "hotcorners.service", "cmenu"]
     for (var i = 0; i < targets.length; i++) {
       Quickshell.execDetached([
         "omarchy-shell", "-q", targets[i], "setBarGrayActive", root.barGrayActive ? "true" : "false"
       ])
     }
+    if (root.barGrayActive) {
+      root.notifyBarWidgetStatus()
+    } else {
+      root.notifyBarWidgetWake()
+      root.restoreBarForeground()
+    }
   }
 
-  function notifyClockStatus() {
-    root.clockStatusRevision = Math.max(Date.now(), root.clockStatusRevision + 1)
-    Quickshell.execDetached(["omarchy-shell", "-q", "omarchy.clock", "setDimItStatus", JSON.stringify({
-      barTimerIdle: root.barGrayActive,
-      testDimActive: root.manualTest && !root.popupCardOpen,
-      isDimmed: root.isDimmed,
-      blinkClockEnabled: root.blinkClockEnabled,
-      blinkPhase: root.clockBlinkPhase,
-      statusRevision: root.clockStatusRevision
-    })])
+  Process {
+    id: clockBlinkProcess
+    command: []
+    onExited: function(exitCode) {
+      var completedMode = root.clockBlinkCommandMode
+      root.clockBlinkCommandMode = -1
+      if (exitCode === 0) root.clockBlinkOwned = completedMode > 0
+      else console.warn("Dim-It: zm.clock blink command failed with exit code " + exitCode)
+      if (root.pendingClockBlinkMode >= 0) {
+        var nextMode = root.pendingClockBlinkMode
+        root.pendingClockBlinkMode = -1
+        if (nextMode > 0 || root.clockBlinkOwned) {
+          root.startClockBlinkCommand(nextMode)
+          return
+        }
+      }
+      root.publishBarGrayState()
+    }
   }
+
+  onBlinkClockEnabledChanged: if (root.barGrayActive || root.clockBlinkOwned) notifyBarGrayState()
+  onBlinkClockModeChanged: if (root.barGrayActive
+    && (root.blinkClockEnabled || root.barGrayTestActive)) notifyBarGrayState()
 
   function notifyBarWidgetStatus() {
-    var elapsed = root.actionIdle ? root.actionIdleElapsedSeconds : root.barPlaybackElapsedSeconds
     root.barWidgetStatusRevision = Math.max(Date.now(), root.barWidgetStatusRevision + 1)
     Quickshell.execDetached(["omarchy-shell", "-q", "io.github.zmata535-dev.dim-it-omarchy", "setServiceStatus", JSON.stringify({
       isIdle: root.actionIdle && !root.popupCardOpen,
-      testDimActive: root.manualTest && !root.popupCardOpen,
-      barTimerIdle: root.barGrayActive,
-      idleElapsedSeconds: root.popupCardOpen ? 0 : root.actionIdleElapsedSeconds,
-      barIdleElapsedSeconds: root.popupCardOpen ? 0 : elapsed,
+      barGrayTestActive: root.barGrayTestActive,
+      barColorIdle: root.barGrayActive,
       statusRevision: root.barWidgetStatusRevision
     })])
   }
@@ -662,28 +558,19 @@ Item {
     root.barWidgetStatusRevision = Math.max(Date.now(), root.barWidgetStatusRevision + 1)
     Quickshell.execDetached(["omarchy-shell", "-q", "io.github.zmata535-dev.dim-it-omarchy", "setServiceStatus", JSON.stringify({
       isIdle: false,
-      testDimActive: false,
-      barTimerIdle: false,
-      idleElapsedSeconds: 0,
-      barIdleElapsedSeconds: 0,
+      barGrayTestActive: false,
+      barColorIdle: false,
       statusRevision: root.barWidgetStatusRevision
     })])
   }
 
-  function scheduleFinalBarForegroundRestore() {
-    if (root.barGrayActive || root.manualTest) return
-    barForegroundWakeRestoreTimer.restart()
+  function notifyWakeStatus() {
+    root.notifyBarGrayState()
   }
 
-  Timer {
-    id: barForegroundWakeRestoreTimer
-    interval: 750
-    repeat: false
-    onTriggered: {
-      if (root.barGrayActive || root.manualTest || barForegroundWakeRestoreProcess.running) return
-      root.notifyClockStatus()
+  function restoreBarForeground() {
+    if (!root.barGrayActive && !barForegroundWakeRestoreProcess.running)
       barForegroundWakeRestoreProcess.running = true
-    }
   }
 
   Process {
@@ -697,189 +584,76 @@ Item {
 
   onIsDimmedChanged: {
     notifyScreenDimState()
-    notifyClockStatus()
   }
-  onActionIdleChanged: {
-    notifyBarWidgetStatus()
-    if (actionIdle && actionIdleElapsedSeconds >= barDimSeconds) notifyBarGrayState()
-  }
+  onActionIdleChanged: notifyBarWidgetStatus()
   onBarGrayActiveChanged: {
-    // Start the clock blink and foreground override from the same edge before
-    // best-effort notifications to optional modules are queued.
-    clockBlinkPhase = 0
-    notifyClockStatus()
-    if (barGrayActive) notifyBarWidgetStatus()
-    else {
-      notifyBarWidgetWake()
-      scheduleFinalBarForegroundRestore()
-    }
+    if (restartingIdleMonitors) return
     notifyBarGrayState()
   }
-  onManualTestChanged: {
-    if (!manualTest && !barGrayActive) clockBlinkPhase = 0
-    notifyBarWidgetStatus()
-    notifyClockStatus()
-    if (!manualTest && !barGrayActive) scheduleFinalBarForegroundRestore()
-  }
-  onBlinkClockEnabledChanged: notifyClockStatus()
   Component.onCompleted: {
+    checkOmarchyIdleStatus()
     notifyScreenDimState()
     notifyBarGrayState()
     notifyBarWidgetStatus()
-    notifyClockStatus()
-    if (!barGrayActive && !manualTest) scheduleFinalBarForegroundRestore()
-  }
-
-  Process {
-    id: barHiddenProbe
-    command: ["bash", "-c", "if [[ -f \"$HOME/.local/state/omarchy/toggles/bar-off\" ]]; then echo hidden; else echo visible; fi"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: {
-        var state = String(text || "").trim()
-        if (state === "hidden") {
-          root.barHidden = true
-          root.lastInsideBarAt = 0
-        } else if (state === "visible") {
-          root.barHidden = false
-          if (root.lastInsideBarAt === 0) root.lastInsideBarAt = Date.now()
-        }
-      }
-    }
-  }
-
-  FileView {
-    path: root.togglePath
-    watchChanges: true
-    printErrors: false
-    onFileChanged: barHiddenProbe.running = true
-  }
-
-  FileView {
-    path: root.home + "/.config/omarchy/shell.json"
-    watchChanges: true
-    printErrors: false
-    onLoaded: root.readBarPosition(text())
-    onFileChanged: reload()
-  }
-
-  Timer {
-    interval: 1500
-    running: true
-    onTriggered: barHiddenProbe.running = true
-  }
-
-  Timer {
-    id: barCursorTimer
-    interval: 120
-    repeat: true
-    running: root.autoHideBar && !root.barHidden
-    onTriggered: if (!barCursorProbe.running) barCursorProbe.running = true
-  }
-
-  Process {
-    id: barCursorProbe
-    command: ["hyprctl", "cursorpos"]
-    stdout: StdioCollector {
-      waitForEnd: true
-      onStreamFinished: root.handleBarCursor(text)
-    }
-    onExited: function(exitCode) {
-      if (exitCode !== 0) console.warn("Dim-It bar auto-hide: cursor query failed with exit code " + exitCode)
-    }
-  }
-
-  Variants {
-    model: Quickshell.screens
-
-    Scope {
-      id: barScreenScope
-      required property var modelData
-
-      PanelWindow {
-        screen: barScreenScope.modelData
-        visible: root.autoHideBar && root.barHidden
-        color: "transparent"
-        implicitWidth: root.barPosition === "left" || root.barPosition === "right"
-          ? root.barRevealEdgeSize : 0
-        implicitHeight: root.barPosition === "top" || root.barPosition === "bottom"
-          ? root.barRevealEdgeSize : 0
-        exclusionMode: ExclusionMode.Ignore
-        WlrLayershell.layer: WlrLayer.Overlay
-        WlrLayershell.aboveWindows: true
-        WlrLayershell.namespace: "dim-it-bar-auto-hide-edge"
-        WlrLayershell.keyboardFocus: WlrKeyboardFocus.None
-
-        anchors {
-          left: root.barPosition === "left" || root.barPosition === "top" || root.barPosition === "bottom"
-          right: root.barPosition === "right" || root.barPosition === "top" || root.barPosition === "bottom"
-          top: root.barPosition === "top" || root.barPosition === "left" || root.barPosition === "right"
-          bottom: root.barPosition === "bottom" || root.barPosition === "left" || root.barPosition === "right"
-        }
-        margins {
-          left: root.barPosition === "top" || root.barPosition === "bottom" ? root.barCornerClearance : 0
-          right: root.barPosition === "top" || root.barPosition === "bottom" ? root.barCornerClearance : 0
-          top: root.barPosition === "left" || root.barPosition === "right" ? root.barCornerClearance : 0
-          bottom: root.barPosition === "left" || root.barPosition === "right" ? root.barCornerClearance : 0
-        }
-
-        Item {
-          anchors.fill: parent
-
-          HoverHandler {
-            onHoveredChanged: if (hovered) root.setBarHidden(false)
-          }
-        }
-      }
-    }
+    restoreBarForeground()
   }
 
   IpcHandler {
     target: "dim-it.service"
     function reloadSettings(): void { root.configFile.reload() }
+    function checkOmarchyIdle(): string {
+      root.checkOmarchyIdleStatus()
+      return "checking"
+    }
     function setPopupCardOpen(value: string): string {
       root.setPopupCardOpen(value === "true")
       return root.popupCardOpen ? "open" : "closed"
     }
     function status(): string {
       return JSON.stringify({ enabled: root.enabled, stayAwake: root.stayAwakeActive,
+        barGrayTestActive: root.barGrayTestActive,
         omarchyIdleEnabled: root.omarchyIdleEnabled,
         omarchyIdleStatusLoaded: root.omarchyIdleStatusLoaded,
         monitorShouldBeActive: root.monitorShouldBeActive,
         monitorWasTurnedOff: root.monitorWasTurnedOff,
         displayDimSeconds: root.displayDimSeconds, barDimSeconds: root.barDimSeconds,
+        blinkClockEnabled: root.blinkClockEnabled, blinkClockMode: root.blinkClockMode,
+        barGrayTestMode: root.barGrayTestMode,
         monitorOffSeconds: root.monitorOffSeconds, barColorDuringPlayback: root.barColorDuringPlayback,
         screensaverSeconds: root.screensaverSeconds,
         lockSeconds: root.lockSeconds,
         lockStartedThisCycle: root.lockStartedThisCycle,
         playbackActive: root.playbackActive,
         dimPercentage: root.dimPercentage,
-        isDimmed: root.isDimmed, testDimActive: root.manualTest && !root.popupCardOpen,
+        isDimmed: root.isDimmed,
         isIdle: root.isIdle && !root.popupCardOpen,
         barGrayActive: root.barGrayActive,
         firstActionTimeoutSeconds: root.firstActionTimeoutSeconds,
         actionIdleMonitorEnabled: actionIdleMonitor.enabled,
         actionIdleMonitorIsIdle: actionIdleMonitor.isIdle,
-        actionIdleMonitorTimeoutSeconds: actionIdleMonitor.timeout,
-        actionIdleMonitorRearming: actionIdleMonitorRearmTimer.running,
+        barColorIdleMonitorEnabled: barColorIdleMonitor.enabled,
+        barColorIdleMonitorIsIdle: barColorIdleMonitor.isIdle,
+        displayDimMonitorEnabled: displayDimMonitor.enabled,
+        displayDimMonitorIsIdle: displayDimMonitor.isIdle,
+        screensaverIdleMonitorEnabled: screensaverIdleMonitor.enabled,
+        screensaverIdleMonitorIsIdle: screensaverIdleMonitor.isIdle,
+        monitorOffIdleMonitorEnabled: monitorOffIdleMonitor.enabled,
+        monitorOffIdleMonitorIsIdle: monitorOffIdleMonitor.isIdle,
+        lockIdleMonitorEnabled: lockIdleMonitor.enabled,
+        lockIdleMonitorIsIdle: lockIdleMonitor.isIdle,
         playbackIdleMonitorEnabled: playbackIdleMonitor.enabled,
         playbackIdleMonitorIsIdle: playbackIdleMonitor.isIdle,
-        playbackIdleMonitorTimeoutSeconds: playbackIdleMonitor.timeout,
-        playbackIdleMonitorRearming: playbackIdleMonitorRearmTimer.running,
-        blinkClockEnabled: root.blinkClockEnabled,
-        blinkPhase: root.clockBlinkPhase,
-        clockStatusRevision: root.clockStatusRevision,
         statusRevision: root.barWidgetStatusRevision,
-        barTimerIdle: root.barGrayActive,
-        barIdleElapsedSeconds: Math.max(
-          root.barPlaybackIdle ? root.barPlaybackElapsedSeconds : 0,
-          root.actionIdle ? root.actionIdleElapsedSeconds : 0
-        ),
-        idleElapsedSeconds: root.popupCardOpen ? 0 : root.actionIdleElapsedSeconds })
+        barColorIdle: root.barGrayActive })
     }
-    function triggerDim(): void { root.handleDimIdle(true) }
-    function triggerActive(): void { root.handleActive() }
+    function startBarGrayTest(mode: int): void { root.startBarGrayTest(mode) }
+    function stopBarGrayTest(): void { root.stopBarGrayTest() }
+    function setBarGrayTestMode(mode: int): void { root.setBarGrayTestMode(mode) }
   }
 
-  Component.onDestruction: root.restoreIdleEffects()
+  Component.onDestruction: {
+    if (root.clockBlinkOwned || root.clockBlinkCommandMode > 0 || root.pendingClockBlinkMode > 0)
+      Quickshell.execDetached(["omarchy-shell", "zm.clock", "setBlinkMode", "0"])
+    root.restoreIdleEffects()
+  }
 }
